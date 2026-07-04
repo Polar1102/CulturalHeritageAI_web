@@ -1,16 +1,23 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import maskArtwork from '../../assets/images/home-hero-mask.png'
 import porcelainArtwork from '../../assets/images/recognition-porcelain-bg.png'
 import embroideryArtwork from '../../assets/images/tie-dye-demo.png'
+import { useAuthSession } from '../../stores/authSession'
 
 const route = useRoute()
 const router = useRouter()
+const { isExpert } = useAuthSession()
 const query = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const activeTopic = ref(inferTopic(query.value))
 const isSearching = ref(false)
+const showEntryEditor = ref(false)
+const editingEntryId = ref('')
+const ENTRY_STORAGE_KEY = 'heritage-expert-knowledge-entries-v1'
+const expertEntries = ref(loadExpertEntries())
+const entryDraft = reactive({ title: '', type: '知识卡片', text: '' })
 let searchTimer
 
 const relatedSearches = [
@@ -19,7 +26,7 @@ const relatedSearches = [
   { text: '有哪些红色脸谱代表忠勇人物？', topic: 'mask' },
 ]
 
-const topicData = {
+const topicData = reactive({
   mask: {
     image: maskArtwork,
     prompt: '试试：红色脸谱为什么象征忠勇？',
@@ -50,9 +57,27 @@ const topicData = {
     tags: ['刺绣', '苏绣', '云纹', '祥瑞', '花鸟'],
     graph: { center: '传统刺绣', top: '苏绣技艺', left: '云纹', right: '祥瑞', bottomLeft: '针法', bottom: '相关作品', bottomRight: '织物文化', topEdge: '技艺', leftEdge: '典型纹样', rightEdge: '寓意', bottomEdge: '实例' },
   },
-}
+})
+
+expertEntries.value.filter((entry) => entry.isOverride && topicData[entry.topic]).forEach((entry) => {
+  Object.assign(topicData[entry.topic].card, { title: entry.title, type: entry.type, text: entry.text })
+})
 
 const current = computed(() => topicData[activeTopic.value])
+const currentExpertEntries = computed(() => expertEntries.value.filter((item) => item.topic === activeTopic.value && !item.isOverride))
+
+function loadExpertEntries() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(ENTRY_STORAGE_KEY))
+    return Array.isArray(saved) ? saved : []
+  } catch {
+    return []
+  }
+}
+
+function persistExpertEntries() {
+  window.localStorage.setItem(ENTRY_STORAGE_KEY, JSON.stringify(expertEntries.value))
+}
 
 function inferTopic(text) {
   if (/瓷|青花|景德镇|梅瓶|龙纹/.test(text)) return 'porcelain'
@@ -74,6 +99,40 @@ function search(text = query.value, forcedTopic = '') {
 
 function openResult(title) {
   ElMessage.info(`“${title}”详情将在知识库接口接入后开放`)
+}
+
+function openEntryEditor(entry = null) {
+  if (!isExpert.value) return ElMessage.warning('仅文化专家可以提交或修改知识条目')
+  editingEntryId.value = entry?.id || ''
+  Object.assign(entryDraft, entry ? { title: entry.title, type: entry.type, text: entry.text } : { title: '', type: '知识卡片', text: '' })
+  showEntryEditor.value = true
+}
+
+function editCurrentCard() {
+  openEntryEditor({ id: `builtin-${activeTopic.value}`, title: current.value.card.title, type: current.value.card.type, text: current.value.card.text })
+}
+
+function saveEntry() {
+  if (!entryDraft.title.trim() || !entryDraft.text.trim()) return ElMessage.warning('请完整填写条目标题与内容')
+  if (editingEntryId.value.startsWith('builtin-')) {
+    Object.assign(current.value.card, { title: entryDraft.title.trim(), type: entryDraft.type, text: entryDraft.text.trim() })
+    const savedOverride = expertEntries.value.find((item) => item.id === editingEntryId.value)
+    const override = { id: editingEntryId.value, topic: activeTopic.value, isOverride: true, title: entryDraft.title.trim(), type: entryDraft.type, text: entryDraft.text.trim(), author: '文化专家' }
+    if (savedOverride) Object.assign(savedOverride, override)
+    else expertEntries.value.push(override)
+    persistExpertEntries()
+    ElMessage.success('当前知识条目已修改')
+  } else if (editingEntryId.value) {
+    const entry = expertEntries.value.find((item) => item.id === editingEntryId.value)
+    if (entry) Object.assign(entry, { title: entryDraft.title.trim(), type: entryDraft.type, text: entryDraft.text.trim() })
+    persistExpertEntries()
+    ElMessage.success('知识条目已更新')
+  } else {
+    expertEntries.value.unshift({ id: `entry-${Date.now()}`, topic: activeTopic.value, title: entryDraft.title.trim(), type: entryDraft.type, text: entryDraft.text.trim(), author: '文化专家' })
+    persistExpertEntries()
+    ElMessage.success('知识条目已提交')
+  }
+  showEntryEditor.value = false
 }
 
 onBeforeUnmount(() => window.clearTimeout(searchTimer))
@@ -107,6 +166,15 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
           </button>
         </div>
       </header>
+
+      <section v-if="isExpert" class="expert-toolbar">
+        <div><span>文化专家工作台</span><p>你拥有知识条目的提交与修订权限，身份不可在账户内更改。</p></div>
+        <div><button type="button" @click="editCurrentCard">修改当前条目</button><button type="button" @click="openEntryEditor()">＋ 提交知识条目</button></div>
+      </section>
+
+      <section v-if="isExpert && currentExpertEntries.length" class="expert-entry-list">
+        <article v-for="entry in currentExpertEntries" :key="entry.id"><span>{{ entry.type }}</span><div><h3>{{ entry.title }}</h3><p>{{ entry.text }}</p></div><button type="button" @click="openEntryEditor(entry)">编辑</button></article>
+      </section>
 
       <section class="explore-results" :class="{ 'is-updating': isSearching }">
         <div class="result-stack">
@@ -167,6 +235,12 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
         </aside>
       </section>
     </section>
+
+    <Transition name="entry-fade">
+      <div v-if="showEntryEditor" class="entry-backdrop" @click.self="showEntryEditor = false">
+        <form class="entry-editor" @submit.prevent="saveEntry"><header><div><span>EXPERT EDITOR</span><h2>{{ editingEntryId ? '修改知识条目' : '提交知识条目' }}</h2></div><button type="button" @click="showEntryEditor = false">×</button></header><label>条目标题<input v-model="entryDraft.title" maxlength="40" placeholder="请输入准确、清晰的知识条目名称" /></label><label>条目类型<select v-model="entryDraft.type"><option>知识卡片</option><option>文化概念</option><option>工艺条目</option><option>人物条目</option></select></label><label>专业解读<textarea v-model="entryDraft.text" rows="6" maxlength="300" placeholder="请填写可核验的专业知识内容"></textarea></label><p>提交人身份：文化专家 · 身份由注册账户确定</p><footer><button type="button" @click="showEntryEditor = false">取消</button><button type="submit">{{ editingEntryId ? '保存修改' : '提交条目' }}</button></footer></form>
+      </div>
+    </Transition>
   </main>
 </template>
 
@@ -215,10 +289,11 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
 .smart-summary h2,.knowledge-graph h2 { margin:0;color:#dfc6a1;font-size:17px;font-weight:500; }.smart-summary h2 span{margin-right:8px}.smart-summary p{margin:12px 0 10px;color:rgba(225,218,208,.64);font-size:12px;line-height:1.75}.smart-summary>div{display:flex;gap:10px}.smart-summary>div span{min-width:69px;padding:6px 10px;text-align:center;color:#d8c6aa;background:rgba(112,84,47,.14);border:1px solid rgba(199,155,91,.3);border-radius:6px;font-size:11px}.smart-summary>div span:nth-child(3){background:rgba(48,100,83,.19);border-color:rgba(78,132,113,.28)}
 .knowledge-graph { padding:17px 21px 0; }.knowledge-graph header{display:flex;align-items:center;justify-content:space-between}.knowledge-graph header button{color:rgba(225,216,204,.55);background:none;border:0;font-size:11px;cursor:pointer}.knowledge-graph header button:hover{color:#dfb779}
 .graph-canvas { position:relative;height:250px;margin-top:3px; }.graph-canvas>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;fill:none;stroke:rgba(192,147,81,.58);stroke-width:1}.graph-canvas>svg path{vector-effect:non-scaling-stroke}.graph-node{position:absolute;width:70px;height:70px;padding:0;display:flex;align-items:center;flex-direction:column;justify-content:center;gap:2px;color:#dec9a6;background:#171916;border:1px solid rgba(205,160,94,.42);border-radius:50%;font-family:inherit;cursor:pointer;box-shadow:0 7px 18px rgba(0,0,0,.22);transition:transform .24s ease,background .24s ease}.graph-node b{font-size:24px;font-weight:400}.graph-node span{max-width:74px;font-size:10px;white-space:nowrap}.graph-node:hover{background:#2a2117;transform:scale(1.07)}.graph-node.center{left:calc(50% - 39px);top:92px;width:78px;height:78px;color:#efb18d;background:#3a1f19;border-color:#a8573e}.graph-node.top{left:calc(50% - 34px);top:3px;color:#a9c5e6;background:#162537;border-color:#42658a}.graph-node.left{left:22px;top:91px;color:#a9d0c0;background:#142923;border-color:#3e7564}.graph-node.right{right:22px;top:91px}.graph-node.bottom-left{left:33px;bottom:2px;color:#e09c86;background:#351c18;border-color:#93513c}.graph-node.bottom{left:calc(50% - 34px);bottom:0;color:#abd3c6;background:#142a25;border-color:#407566}.graph-node.bottom-right{right:31px;bottom:2px;color:#afc8e6;background:#172439;border-color:#486689}.edge-label{position:absolute;color:#b9a07a;font-size:10px;background:#111;padding:1px 5px}.edge-top{left:51%;top:75px}.edge-left{left:26%;top:116px}.edge-right{right:25%;top:116px}.edge-bottom{left:51%;bottom:73px}
+.expert-toolbar{min-height:62px;margin:-26px 0 18px;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(100deg,rgba(83,52,25,.42),rgba(17,18,18,.94));border:1px solid rgba(211,169,103,.35);border-radius:9px}.expert-toolbar span{color:#dfb979;font-size:13px}.expert-toolbar p{margin:4px 0 0;color:rgba(224,217,207,.45);font-size:10px}.expert-toolbar>div:last-child{display:flex;gap:9px}.expert-toolbar button{height:37px;padding:0 14px;color:#d4b176;background:transparent;border:1px solid rgba(207,165,100,.4);border-radius:6px;cursor:pointer}.expert-toolbar button:last-child{color:#17120c;background:#d7b47b}.expert-entry-list{margin-bottom:16px;display:grid;gap:7px}.expert-entry-list article{min-height:74px;padding:12px 16px;display:grid;grid-template-columns:90px 1fr 60px;align-items:center;gap:16px;background:rgba(17,18,18,.9);border:1px solid rgba(255,255,255,.09);border-radius:7px}.expert-entry-list article>span{padding:5px 8px;text-align:center;color:#bca171;background:rgba(146,105,51,.13);border-radius:4px;font-size:10px}.expert-entry-list h3{margin:0;color:#ddc397;font-size:14px;font-weight:500}.expert-entry-list p{margin:4px 0 0;overflow:hidden;color:rgba(224,217,207,.48);font-size:10px;text-overflow:ellipsis;white-space:nowrap}.expert-entry-list button{color:#d3aa6b;background:transparent;border:0;cursor:pointer}.entry-backdrop{position:fixed;inset:0;z-index:12000;display:grid;place-items:center;background:rgba(0,0,0,.76);backdrop-filter:blur(6px)}.entry-editor{width:min(92vw,560px);padding:28px;color:#ddd4c7;background:#151514;border:1px solid rgba(210,168,103,.4);border-radius:11px;box-shadow:0 25px 70px rgba(0,0,0,.55)}.entry-editor header{display:flex;justify-content:space-between}.entry-editor header span{color:#937953;font-size:9px;letter-spacing:2px}.entry-editor h2{margin:6px 0 0;color:#dfbd85;font-size:24px;font-weight:500}.entry-editor header>button{color:#ddd3c5;background:none;border:0;font-size:25px;cursor:pointer}.entry-editor label{margin-top:18px;display:grid;gap:8px;color:#cfc1ad;font-size:12px}.entry-editor input,.entry-editor select,.entry-editor textarea{padding:12px;color:#eee5d8;background:#090a0a;border:1px solid rgba(255,255,255,.14);border-radius:6px;outline:0;resize:vertical}.entry-editor input:focus,.entry-editor select:focus,.entry-editor textarea:focus{border-color:#caa063}.entry-editor>p{color:rgba(224,217,207,.38);font-size:10px}.entry-editor footer{display:flex;justify-content:flex-end;gap:10px}.entry-editor footer button{height:39px;padding:0 18px;color:#d5b47d;background:transparent;border:1px solid rgba(205,162,98,.35);border-radius:6px;cursor:pointer}.entry-editor footer button:last-child{color:#17120c;background:#d8b57c}.entry-fade-enter-active,.entry-fade-leave-active{transition:opacity .2s}.entry-fade-enter-from,.entry-fade-leave-to{opacity:0}
 
 @media(min-width:1800px){.explore-hero-art{width:1040px;height:470px}.explore-hero{height:440px;padding-top:70px}.explore-hero h1{font-size:58px}.explore-hero>p{margin-top:14px;font-size:20px}.explore-search,.related-searches{width:920px}.explore-search{height:86px}.explore-search input{font-size:20px}.related-searches button{min-height:44px;font-size:16px}.result-stack{height:500px;padding:20px 36px 24px}.result-group h2{height:33px;font-size:18px}.knowledge-result{height:112px;grid-template-columns:86px minmax(0,1fr) 120px}.result-icon,.result-thumb{width:72px;height:72px}.result-copy strong{font-size:20px}.result-copy small{font-size:14px}.result-score{font-size:14px}.insight-panel{height:560px;margin-top:-42px}.smart-summary{height:215px;padding:27px 31px}.smart-summary h2,.knowledge-graph h2{font-size:20px}.smart-summary p{font-size:14px;line-height:1.85}.smart-summary>div span{padding:7px 14px;font-size:13px}.knowledge-graph{padding:22px 27px 0}.graph-canvas{height:300px}.graph-node{width:78px;height:78px}.graph-node.center{width:88px;height:88px;left:calc(50% - 44px);top:105px}.graph-node.top{left:calc(50% - 39px)}.graph-node.bottom{left:calc(50% - 39px)}}
 
 @media(max-width:1400px){.explore-shell{width:calc(100% - 48px)}.explore-results{grid-template-columns:1fr}.result-stack{height:auto}.insight-panel{height:484px;margin-top:0}.explore-page{overflow:auto}.explore-hero-art{width:62%}}
-@media(max-width:760px){.explore-page{margin-top:-68px}.explore-shell{width:calc(100% - 28px);padding-top:68px}.explore-hero{height:430px;padding:45px 0 0}.explore-hero h1{font-size:38px}.explore-hero>p{font-size:14px}.explore-search,.related-searches{width:100%}.explore-search{height:66px}.related-searches button{height:auto;min-height:44px;font-size:12px}.explore-hero-art{top:68px;width:100%;height:340px;opacity:.38}.knowledge-result{height:auto;min-height:105px;grid-template-columns:58px 1fr}.result-icon,.result-thumb{width:52px;height:52px}.result-score{display:none}.insight-panel{height:auto}.smart-summary{height:auto}.smart-summary>div{flex-wrap:wrap}.graph-canvas{transform:scale(.86);transform-origin:center top}.result-stack{padding-inline:14px}}
+@media(max-width:760px){.explore-page{margin-top:-68px}.explore-shell{width:calc(100% - 28px);padding-top:68px}.explore-hero{height:430px;padding:45px 0 0}.explore-hero h1{font-size:38px}.explore-hero>p{font-size:14px}.explore-search,.related-searches{width:100%}.explore-search{height:66px}.related-searches button{height:auto;min-height:44px;font-size:12px}.explore-hero-art{top:68px;width:100%;height:340px;opacity:.38}.knowledge-result{height:auto;min-height:105px;grid-template-columns:58px 1fr}.result-icon,.result-thumb{width:52px;height:52px}.result-score{display:none}.insight-panel{height:auto}.smart-summary{height:auto}.smart-summary>div{flex-wrap:wrap}.graph-canvas{transform:scale(.86);transform-origin:center top}.result-stack{padding-inline:14px}.expert-toolbar{align-items:stretch;flex-direction:column;gap:12px}.expert-toolbar>div:last-child{display:grid;grid-template-columns:1fr 1fr}.expert-entry-list article{grid-template-columns:72px 1fr}.expert-entry-list button{grid-column:2;justify-self:end}}
 @media(prefers-reduced-motion:reduce){.explore-page *, .explore-page *::before, .explore-page *::after{animation:none!important;transition:none!important}}
 </style>

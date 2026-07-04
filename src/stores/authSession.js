@@ -1,22 +1,98 @@
-import { readonly, ref } from 'vue'
+import { computed, readonly, ref } from 'vue'
 
-const STORAGE_KEY = 'heritage-authenticated'
-const isAuthenticated = ref(window.localStorage.getItem(STORAGE_KEY) === 'true')
+const SESSION_KEY = 'heritage-current-user-v1'
+const ACCOUNTS_KEY = 'heritage-demo-accounts-v1'
+
+export const ROLE_OPTIONS = [
+  { id: 'visitor', label: '游客', description: '浏览与识读', icon: '♙' },
+  { id: 'designer', label: '设计师 / 研究者', description: '创作与研究', icon: '✎' },
+  { id: 'expert', label: '文化专家', description: '专业解读', icon: '⌘' },
+]
+
+const fallbackAccount = {
+  account: 'demo',
+  password: '123456',
+  role: 'designer',
+  displayName: '墨染青花',
+}
+
+function readJson(key, fallback) {
+  try {
+    return JSON.parse(window.localStorage.getItem(key)) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
+function loadAccounts() {
+  const accounts = readJson(ACCOUNTS_KEY, [])
+  return Array.isArray(accounts) && accounts.length ? accounts : [fallbackAccount]
+}
+
+const currentUser = ref(readJson(SESSION_KEY, null))
+const isAuthenticated = computed(() => Boolean(currentUser.value))
+const userRole = computed(() => currentUser.value?.role || 'visitor')
+const roleLabel = computed(() => ROLE_OPTIONS.find((item) => item.id === userRole.value)?.label || '游客')
+const isExpert = computed(() => isAuthenticated.value && userRole.value === 'expert')
+
+function persistSession(user) {
+  currentUser.value = user
+  if (user) window.localStorage.setItem(SESSION_KEY, JSON.stringify(user))
+  else window.localStorage.removeItem(SESSION_KEY)
+}
+
+function toSafeUser(user) {
+  return { account: user.account, role: user.role, displayName: user.displayName }
+}
+
+function signIn({ account, password }) {
+  const normalized = account.trim().toLowerCase()
+  const matched = loadAccounts().find((item) => item.account.toLowerCase() === normalized && item.password === password)
+  if (!matched) return { ok: false, message: '账号或密码不正确' }
+  const safeUser = toSafeUser(matched)
+  persistSession(safeUser)
+  return { ok: true, user: safeUser }
+}
+
+function register({ account, password, role }) {
+  const normalized = account.trim().toLowerCase()
+  if (!ROLE_OPTIONS.some((item) => item.id === role)) return { ok: false, message: '请选择有效的用户身份' }
+  const accounts = loadAccounts()
+  if (accounts.some((item) => item.account.toLowerCase() === normalized)) return { ok: false, message: '该账号已注册，请直接登录' }
+  const created = { account: account.trim(), password, role, displayName: account.trim() }
+  accounts.push(created)
+  window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
+  const safeUser = toSafeUser(created)
+  persistSession(safeUser)
+  return { ok: true, user: safeUser }
+}
+
+function updateProfile({ displayName }) {
+  if (!currentUser.value) return false
+  const accounts = loadAccounts()
+  const account = accounts.find((item) => item.account === currentUser.value.account)
+  if (account) {
+    account.displayName = displayName.trim() || account.displayName
+    window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
+  }
+  persistSession({ ...currentUser.value, displayName: displayName.trim() || currentUser.value.displayName })
+  return true
+}
+
+function signOut() {
+  persistSession(null)
+}
 
 export function useAuthSession() {
-  function signIn() {
-    window.localStorage.setItem(STORAGE_KEY, 'true')
-    isAuthenticated.value = true
-  }
-
-  function signOut() {
-    window.localStorage.removeItem(STORAGE_KEY)
-    isAuthenticated.value = false
-  }
-
   return {
+    currentUser: readonly(currentUser),
     isAuthenticated: readonly(isAuthenticated),
+    userRole: readonly(userRole),
+    roleLabel: readonly(roleLabel),
+    isExpert: readonly(isExpert),
     signIn,
+    register,
+    updateProfile,
     signOut,
   }
 }

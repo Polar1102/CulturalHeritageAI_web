@@ -2,124 +2,92 @@
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import tieDyeImage from '../../assets/images/tie-dye-demo.png'
-import { useAuthSession } from '../../stores/authSession'
+import maskArtwork from '../../assets/images/home-hero-mask.png'
+import { ROLE_OPTIONS, useAuthSession } from '../../stores/authSession'
 
 const route = useRoute()
 const router = useRouter()
-const { signIn } = useAuthSession()
+const { signIn, register } = useAuthSession()
 const mode = ref(route.query.mode === 'register' ? 'register' : 'login')
 const account = ref('')
 const password = ref('')
 const confirmPassword = ref('')
+const selectedRole = ref('visitor')
 const remember = ref(false)
 const showPassword = ref(false)
-const agreed = ref(true)
+const agreed = ref(false)
 const submitting = ref(false)
 
-watch(() => route.query.mode, value => { mode.value = value === 'register' ? 'register' : 'login' })
+watch(() => route.query.mode, (value) => {
+  mode.value = value === 'register' ? 'register' : 'login'
+  password.value = ''
+  confirmPassword.value = ''
+})
 
 function switchMode(value) {
-  mode.value = value
-  router.replace({ path: '/login', query: value === 'register' ? { mode: 'register' } : {} })
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : undefined
+  router.replace({ path: '/login', query: { ...(value === 'register' ? { mode: 'register' } : {}), ...(redirect ? { redirect } : {}) } })
 }
 
 function submit() {
-  if (!account.value.trim() || password.value.length < 6) {
-    ElMessage.warning('请输入账号，并确保密码不少于 6 位')
-    return
-  }
-  if (mode.value === 'register' && password.value !== confirmPassword.value) {
-    ElMessage.warning('两次输入的密码不一致')
-    return
-  }
-  if (!agreed.value) {
-    ElMessage.warning('请先阅读并同意用户协议与隐私政策')
-    return
-  }
-  submitting.value = true
-  // TODO(API)：接入真实登录/注册接口与 token 存储。
-  window.setTimeout(() => {
-    submitting.value = false
-    signIn()
-    ElMessage.success(mode.value === 'login' ? '演示登录成功' : '演示注册成功')
-    router.push('/home')
-  }, 650)
-}
+  const normalizedAccount = account.value.trim()
+  if (!normalizedAccount || password.value.length < 6) return ElMessage.warning('请输入账号，并确保密码不少于 6 位')
+  if (mode.value === 'register' && password.value !== confirmPassword.value) return ElMessage.warning('两次输入的密码不一致')
+  if (mode.value === 'register' && !agreed.value) return ElMessage.warning('请先阅读并同意用户协议与隐私政策')
 
-function socialLogin(name) { ElMessage.info(`${name} 登录为演示入口，尚未接入 OAuth`) }
+  submitting.value = true
+  window.setTimeout(() => {
+    const result = mode.value === 'login'
+      ? signIn({ account: normalizedAccount, password: password.value })
+      : register({ account: normalizedAccount, password: password.value, role: selectedRole.value })
+    submitting.value = false
+    if (!result.ok) return ElMessage.error(result.message)
+    ElMessage.success(mode.value === 'login' ? '登录成功' : '注册成功，身份已写入账户')
+    const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : '/home'
+    router.push(redirect)
+  }, 500)
+}
 </script>
 
 <template>
   <main class="auth-page">
-    <section class="brand-visual" :style="{ backgroundImage: `url(${tieDyeImage})` }">
-      <div class="visual-shade"></div>
-      <div class="brand-message">
-        <span>CRAFT · CULTURE · GENERATIVE AI</span>
-        <h1>让传统工艺<br />在 AI 时代焕发新生</h1>
-        <i></i>
-        <p>扎染图案生成与协同设计系统<br />连接灵感、技术与匠心的设计平台</p>
-        <button @click="router.push('/home')">了解更多 <b>→</b></button>
-      </div>
-      <div class="brand-values"><span>◇ 匠心传承</span><i></i><span>✦ AI 创新</span><i></i><span>♧ 协同共创</span></div>
+    <section class="auth-visual" :style="{ backgroundImage: `url(${maskArtwork})` }" aria-label="京剧脸谱文化视觉">
+      <div class="auth-visual__veil"></div>
+      <div class="visual-copy"><span>进入器物背后的知识网络</span><i></i></div>
     </section>
 
-    <section class="auth-area">
-      <div class="auth-card">
-        <div class="auth-tabs">
-          <button :class="{ active: mode === 'login' }" @click="switchMode('login')">登录</button>
-          <button :class="{ active: mode === 'register' }" @click="switchMode('register')">注册</button>
-        </div>
-        <div class="auth-intro">
-          <span>{{ mode === 'login' ? 'WELCOME BACK' : 'JOIN DYE AI' }}</span>
-          <h2>{{ mode === 'login' ? '欢迎回来' : '创建你的创作账户' }}</h2>
-          <p>{{ mode === 'login' ? '继续探索属于你的扎染灵感' : '从一块白布开始，创造无限可能' }}</p>
-        </div>
+    <section class="auth-panel">
+      <div class="auth-card" :class="{ 'auth-card--register': mode === 'register' }">
+        <div class="auth-brand"><span>⬡</span><strong>文遗智识</strong></div>
+        <header><h1>{{ mode === 'login' ? '登录文遗智识' : '注册文遗智识' }}</h1><p>{{ mode === 'login' ? '探索文化遗产的智慧与美' : '创建账户，开启文化遗产探索' }}</p></header>
+
         <form @submit.prevent="submit">
-          <label>账号</label>
-          <div class="input-box"><span>♙</span><input v-model="account" autocomplete="username" placeholder="请输入手机号 / 邮箱 / 用户名" /></div>
-          <label>密码</label>
-          <div class="input-box"><span>♧</span><input v-model="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="请输入不少于 6 位的密码" /><button type="button" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button></div>
-          <template v-if="mode === 'register'">
-            <label>确认密码</label>
-            <div class="input-box"><span>✓</span><input v-model="confirmPassword" :type="showPassword ? 'text' : 'password'" autocomplete="new-password" placeholder="请再次输入密码" /></div>
-          </template>
-          <div class="form-options">
-            <label><input v-model="remember" type="checkbox" />{{ mode === 'login' ? '记住我' : '订阅创作灵感周报' }}</label>
-            <button type="button" @click="ElMessage.info('密码找回流程待接入')">忘记密码？</button>
-          </div>
-          <button class="submit-button" :disabled="submitting">{{ submitting ? '请稍候…' : (mode === 'login' ? '登录' : '立即注册') }}</button>
+          <div class="input-field"><span>♙</span><input v-model="account" autocomplete="username" placeholder="手机号 / 邮箱 / 用户名" /></div>
+          <div class="input-field"><span>♧</span><input v-model="password" :type="showPassword ? 'text' : 'password'" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" placeholder="密码（不少于 6 位）" /><button type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">{{ showPassword ? '◉' : '◌' }}</button></div>
+          <div v-if="mode === 'register'" class="input-field"><span>✓</span><input v-model="confirmPassword" :type="showPassword ? 'text' : 'password'" autocomplete="new-password" placeholder="确认密码" /></div>
+
+          <section v-if="mode === 'register'" class="role-section">
+            <div><h2>选择身份</h2><span>注册后不可更改</span></div>
+            <div class="role-options" role="radiogroup" aria-label="注册身份">
+              <button v-for="role in ROLE_OPTIONS" :key="role.id" type="button" role="radio" :aria-checked="selectedRole === role.id" :class="{ active: selectedRole === role.id }" @click="selectedRole = role.id"><b>{{ role.icon }}</b><strong>{{ role.label }}</strong><small>{{ role.description }}</small><i>✓</i></button>
+            </div>
+          </section>
+
+          <div v-if="mode === 'login'" class="login-options"><label><input v-model="remember" type="checkbox" />记住我</label><button type="button" @click="ElMessage.info('密码找回功能将在后端接入后开放')">忘记密码？</button></div>
+          <label v-else class="agreement"><input v-model="agreed" type="checkbox" />我已阅读并同意《用户协议》与《隐私政策》</label>
+
+          <button class="submit-button" type="submit" :disabled="submitting">{{ submitting ? '请稍候…' : mode === 'login' ? '登录' : '立即注册' }}</button>
         </form>
-        <p class="switch-tip">{{ mode === 'login' ? '还没有账号？' : '已经拥有账号？' }} <button @click="switchMode(mode === 'login' ? 'register' : 'login')">{{ mode === 'login' ? '立即注册' : '返回登录' }}</button></p>
-        <div class="divider"><span>或通过以下方式继续</span></div>
-        <div class="social-login">
-          <button title="微信" @click="socialLogin('微信')">微</button><button title="QQ" @click="socialLogin('QQ')">Q</button><button title="Google" @click="socialLogin('Google')">G</button><button title="Apple" @click="socialLogin('Apple')">●</button>
-        </div>
-        <label class="agreement"><input v-model="agreed" type="checkbox" />登录即表示同意 <button>《用户协议》</button> 与 <button>《隐私政策》</button></label>
+
+        <div class="divider"><span>或</span></div>
+        <p class="switch-tip">{{ mode === 'login' ? '还没有账号？' : '已经拥有账号？' }}<button type="button" @click="switchMode(mode === 'login' ? 'register' : 'login')">{{ mode === 'login' ? '立即注册' : '返回登录' }}</button></p>
       </div>
     </section>
-    <footer>© 2026 DYE AI · 演示环境 <span>用户协议</span><span>隐私政策</span><span>帮助中心</span></footer>
   </main>
 </template>
 
 <style scoped>
-.auth-page { position:relative;min-height:calc(100vh - 86px);display:grid;grid-template-columns:56% 44%;overflow:hidden;background:#f5f8fc;color:#102042; }
-.brand-visual { position:absolute;inset:0 auto 0 0;width:78%;min-height:830px;background-size:cover;background-position:35% 50%;-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 42%,rgba(0,0,0,.96) 53%,rgba(0,0,0,.72) 67%,rgba(0,0,0,.38) 79%,rgba(0,0,0,.1) 91%,transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 42%,rgba(0,0,0,.96) 53%,rgba(0,0,0,.72) 67%,rgba(0,0,0,.38) 79%,rgba(0,0,0,.1) 91%,transparent 100%); }
-.visual-shade { position:absolute;inset:0;background:linear-gradient(90deg,rgba(2,22,57,.94) 0%,rgba(3,27,66,.78) 34%,rgba(4,31,73,.52) 56%,rgba(22,50,88,.22) 74%,rgba(245,248,252,.04) 92%,transparent 100%); }
-.brand-message { position:absolute;z-index:2;left:clamp(50px,6vw,110px);top:50%;color:#fff;transform:translateY(-58%); }
-.brand-message>span { color:#9fc8ef;font-size:11px;font-weight:700;letter-spacing:2.5px; }.brand-message h1 { margin:18px 0 28px;font-family:'STSong','SimSun',serif;font-size:clamp(42px,4vw,66px);font-weight:600;line-height:1.35;letter-spacing:3px; }.brand-message i { width:108px;height:3px;display:block;background:#4f98ef; }.brand-message p { margin:30px 0;color:#e9f2ff;font-size:18px;line-height:1.8;letter-spacing:1px; }.brand-message button { min-width:150px;height:50px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;color:#fff;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.72);border-radius:8px;font-size:15px;cursor:pointer;transition:.25s; }.brand-message button:hover { color:#102b5c;background:#fff;transform:translateY(-3px); }.brand-message b { font-size:20px; }
-.brand-values { position:absolute;z-index:2;left:clamp(50px,6vw,110px);bottom:56px;display:flex;align-items:center;gap:25px;color:#edf5ff;font-size:14px; }.brand-values i { width:1px;height:22px;background:rgba(255,255,255,.4); }
-.auth-area { position:relative;z-index:3;grid-column:2;display:grid;place-items:center;padding:48px 7vw 86px 2vw; }
-.auth-card { width:min(100%,560px);padding:38px 54px 34px;background:rgba(255,255,255,.96);border:1px solid rgba(218,225,235,.9);border-radius:18px;box-shadow:0 25px 65px rgba(18,43,76,.15);backdrop-filter:blur(18px); }
-.auth-tabs { height:55px;display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #dbe2eb; }.auth-tabs button { position:relative;color:#7c889a;background:none;border:0;font-size:23px;font-weight:650;cursor:pointer; }.auth-tabs button::after { content:'';position:absolute;left:50%;bottom:-1px;width:0;height:3px;background:#0d3474;transform:translateX(-50%);transition:.28s; }.auth-tabs button.active { color:#0d3474; }.auth-tabs button.active::after { width:62%; }
-.auth-intro { margin:24px 0 22px; }.auth-intro span { color:#6687a9;font-size:9px;font-weight:700;letter-spacing:1.8px; }.auth-intro h2 { margin:5px 0 2px;font-size:22px; }.auth-intro p { margin:0;color:#8a94a3;font-size:12px; }
-form>label { margin:16px 0 8px;display:block;font-size:13px;font-weight:650; }.input-box { height:55px;display:flex;align-items:center;border:1px solid #d8e0e9;border-radius:8px;transition:.25s; }.input-box:focus-within { border-color:#3575aa;box-shadow:0 0 0 3px rgba(53,117,170,.1); }.input-box>span { width:52px;text-align:center;color:#173b74;font-size:18px; }.input-box input { min-width:0;flex:1;height:100%;border:0;outline:0;font:inherit; }.input-box button { padding:0 15px;color:#718099;background:none;border:0;cursor:pointer; }
-.form-options { margin:17px 0;display:flex;align-items:center;justify-content:space-between;color:#5f6d82;font-size:12px; }.form-options label { display:flex;align-items:center;gap:7px; }.form-options button,.switch-tip button,.agreement button { padding:0;color:#215b9a;background:none;border:0;cursor:pointer; }
-.submit-button { width:100%;height:55px;color:#fff;background:linear-gradient(90deg,#081d51,#173f86);border:0;border-radius:8px;font-size:16px;font-weight:650;cursor:pointer;box-shadow:0 10px 24px rgba(13,45,99,.16);transition:.25s; }.submit-button:hover { filter:brightness(1.2);transform:translateY(-2px); }.submit-button:disabled { opacity:.7;cursor:wait; }
-.switch-tip { margin:18px 0;text-align:center;color:#7b8798;font-size:12px; }.divider { position:relative;margin:24px 0;text-align:center;color:#929cab;font-size:11px; }.divider::before { content:'';position:absolute;left:0;right:0;top:50%;height:1px;background:#e3e7ed; }.divider span { position:relative;padding:0 14px;background:#fff; }
-.social-login { display:flex;justify-content:center;gap:30px; }.social-login button { width:48px;height:48px;color:#174b8f;background:#fff;border:1px solid #dbe2e9;border-radius:50%;font-size:17px;font-weight:700;cursor:pointer;transition:.25s; }.social-login button:hover { color:#fff;background:#2d70a6;transform:translateY(-4px);box-shadow:0 8px 18px rgba(37,96,145,.18); }
-.agreement { margin-top:25px;padding-top:19px;display:flex;align-items:center;justify-content:center;color:#7d8999;border-top:1px solid #e6e9ee;font-size:10px; }.agreement input { margin-right:7px; }
-.auth-page>footer { position:absolute;z-index:4;left:0;right:0;bottom:0;height:52px;display:flex;align-items:center;justify-content:center;gap:34px;color:#798598;background:rgba(255,255,255,.9);font-size:11px;backdrop-filter:blur(8px); }
-@media(max-width:1000px){.auth-page{grid-template-columns:1fr}.brand-visual{position:absolute;inset:0;width:100%;min-height:100%;opacity:.24;-webkit-mask-image:none;mask-image:none}.visual-shade{background:linear-gradient(rgba(245,248,252,.55),#f5f8fc)}.brand-message,.brand-values{display:none}.auth-area{grid-column:1;padding:45px 18px 90px}.auth-card{padding-inline:38px}}
-@media(max-width:560px){.auth-card{padding:28px 22px}.auth-page>footer{gap:14px}.auth-page>footer span:last-child{display:none}}
+.auth-page{position:relative;min-height:calc(100vh - 78px);margin-top:-78px;display:grid;grid-template-columns:54% 46%;overflow:hidden;color:#ded5ca;background:#050606}.auth-visual{position:relative;min-height:100vh;background-repeat:no-repeat;background-size:cover;background-position:26% 50%}.auth-visual__veil{position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.15),rgba(0,0,0,.06) 60%,#050606 100%),linear-gradient(180deg,rgba(0,0,0,.06),rgba(0,0,0,.06) 65%,rgba(0,0,0,.78))}.visual-copy{position:absolute;left:7%;bottom:9%;z-index:1;color:#d5ae72;font-family:'STSong','SimSun',serif;font-size:20px;letter-spacing:.08em}.visual-copy i{width:52px;height:2px;margin-top:22px;display:block;background:#d1a964}.auth-panel{position:relative;display:grid;place-items:center;padding:110px 6vw 40px 1.5vw}.auth-card{width:min(100%,570px);padding:40px 48px 35px;background:radial-gradient(circle at 80% 15%,rgba(126,91,48,.05),transparent 35%),linear-gradient(145deg,rgba(28,29,28,.97),rgba(14,15,15,.98));border:1px solid rgba(255,255,255,.16);border-radius:12px;box-shadow:0 24px 70px rgba(0,0,0,.45),inset 0 1px rgba(255,255,255,.025)}.auth-card--register{padding-block:28px}.auth-brand{display:flex;align-items:center;justify-content:center;gap:11px;color:#d5aa6b}.auth-brand span{font-size:34px}.auth-brand strong{font-family:'STSong','SimSun',serif;font-size:25px;font-weight:500;letter-spacing:.08em}.auth-card header{text-align:center}.auth-card h1{margin:25px 0 8px;color:#ddd1c2;font-family:'STSong','SimSun',serif;font-size:33px;font-weight:400;letter-spacing:.09em}.auth-card header p{margin:0 0 28px;color:rgba(225,217,207,.48);font-size:14px}.input-field{height:60px;margin-top:14px;display:flex;align-items:center;background:rgba(9,10,10,.66);border:1px solid rgba(255,255,255,.13);border-radius:8px;transition:.25s}.input-field:focus-within{border-color:rgba(211,170,105,.65);box-shadow:0 0 0 3px rgba(211,170,105,.055)}.input-field>span{width:58px;text-align:center;color:#a8a59f;font-size:22px}.input-field input{min-width:0;height:100%;flex:1;color:#e6ded3;background:transparent;border:0;outline:0;font:inherit}.input-field input::placeholder{color:rgba(224,218,209,.39)}.input-field button{width:52px;color:#aaa69f;background:transparent;border:0;font-size:19px;cursor:pointer}.login-options{margin:20px 0 22px;display:flex;align-items:center;justify-content:space-between;color:#c9c0b3;font-size:13px}.login-options label,.agreement{display:flex;align-items:center;gap:8px}.login-options input,.agreement input{accent-color:#cba464}.login-options button{color:#d4a966;background:transparent;border:0;cursor:pointer}.submit-button{width:100%;height:55px;color:#1b140c;background:linear-gradient(105deg,#d0aa73,#e5c99d);border:1px solid #e0be88;border-radius:8px;font-size:16px;font-weight:600;cursor:pointer;transition:.25s}.submit-button:hover{color:#ead5b3;background:#12100d;box-shadow:inset 0 0 0 1px rgba(215,174,112,.55);transform:translateY(-2px)}.submit-button:disabled{opacity:.6;cursor:wait}.divider{position:relative;margin:27px 0 18px;text-align:center;color:rgba(224,217,207,.45);font-size:12px}.divider::before{position:absolute;top:50%;right:0;left:0;height:1px;background:rgba(255,255,255,.08);content:''}.divider span{position:relative;padding:0 15px;background:#111212}.switch-tip{margin:0;text-align:center;color:rgba(225,218,208,.49);font-size:13px}.switch-tip button{margin-left:8px;color:#d7ad6c;background:transparent;border:0;cursor:pointer}.role-section{margin-top:20px}.role-section>div:first-child{display:flex;align-items:center;gap:10px}.role-section h2{margin:0;color:#d9cfc1;font-size:14px;font-weight:500}.role-section>div:first-child span{color:#c89754;font-size:11px}.role-options{margin-top:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.role-options button{position:relative;height:112px;display:flex;align-items:center;flex-direction:column;justify-content:center;color:#d8d0c5;background:rgba(8,9,9,.46);border:1px solid rgba(255,255,255,.12);border-radius:8px;cursor:pointer;transition:.24s}.role-options button>b{color:#cda260;font-size:27px;font-weight:400}.role-options button>strong{margin-top:6px;font-size:13px;font-weight:500}.role-options button>small{margin-top:6px;color:rgba(223,216,206,.4);font-size:10px}.role-options button>i{position:absolute;top:7px;right:8px;color:#d6ab6a;font-style:normal;opacity:0}.role-options button:hover,.role-options button.active{color:#e5c590;background:rgba(171,120,55,.09);border-color:rgba(211,168,102,.68);transform:translateY(-2px)}.role-options button.active>i{opacity:1}.agreement{margin:18px 0;color:rgba(224,217,207,.55);font-size:11px}
+@media(max-width:1000px){.auth-page{grid-template-columns:1fr}.auth-visual{position:absolute;inset:0;opacity:.28}.auth-visual__veil{background:rgba(0,0,0,.65)}.visual-copy{display:none}.auth-panel{padding:100px 22px 45px}.auth-card{backdrop-filter:blur(13px)}}
+@media(max-width:620px){.auth-page{margin-top:-68px}.auth-panel{padding-top:82px}.auth-card{padding:28px 20px}.auth-card h1{font-size:28px}.role-options{grid-template-columns:1fr}.role-options button{height:72px;display:grid;grid-template-columns:42px 1fr;grid-template-rows:1fr 1fr;text-align:left}.role-options button>b{grid-row:1/3}.role-options button>strong{align-self:end}.role-options button>small{align-self:start}.auth-card--register{margin-bottom:25px}}
 </style>

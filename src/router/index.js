@@ -9,6 +9,7 @@ import KnowledgeView from '../views/knowledge/KnowledgeView.vue'
 import ProfileView from '../views/profile/ProfileView.vue'
 import PublishWorkView from '../views/profile/PublishWorkView.vue'
 import WorkDetailView from '../views/work-detail/WorkDetailView.vue'
+import { useAuthSession } from '../stores/authSession'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -51,11 +52,13 @@ const router = createRouter({
       path: '/profile',
       name: 'profile',
       component: ProfileView,
+      meta: { requiresAuth: true },
     },
     {
       path: '/profile/works/publish',
       name: 'publish-work',
       component: PublishWorkView,
+      meta: { requiresAuth: true },
     },
     {
       path: '/work/:id',
@@ -63,6 +66,13 @@ const router = createRouter({
       component: WorkDetailView,
     },
   ],
+})
+
+router.beforeEach((to) => {
+  const { isAuthenticated } = useAuthSession()
+  if (to.meta.requiresAuth && !isAuthenticated.value) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
 })
 
 export default router

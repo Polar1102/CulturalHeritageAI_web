@@ -9,6 +9,7 @@ import maskArtwork from '../../assets/images/home-hero-mask.png'
 import tieDyeArtwork from '../../assets/images/tie-dye-demo.png'
 import { resolveHeritageImage } from '../../data/heritageContent'
 import { useUserLibrary } from '../../stores/userLibrary'
+import { useAuthSession } from '../../stores/authSession'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,13 +33,14 @@ const feedbackFilter = ref('all')
 let menuTimer
 
 const { favorites: libraryFavorites, feedbacks: libraryFeedbacks, favoriteCount, feedbackCount, toggleFavorite } = useUserLibrary()
+const { currentUser, roleLabel, isExpert, updateProfile } = useAuthSession()
 
 const profile = reactive({
-  name: '墨染青花',
-  role: '设计师 / 研究者',
+  name: currentUser.value?.displayName || '墨染青花',
+  role: roleLabel.value,
   bio: '热爱传统纹样与器物之美，\n探索文化遗产背后的故事与智慧。',
 })
-const profileDraft = reactive({ name: '', role: '', bio: '' })
+const profileDraft = reactive({ name: '', bio: '' })
 const workDraft = reactive({ id: null, title: '', category: 'porcelain', description: '' })
 
 const sections = [
@@ -98,6 +100,11 @@ watch(() => route.query.section, (section) => {
   activeSection.value = validSections.includes(section) ? section : 'home'
 })
 
+watch([currentUser, roleLabel], () => {
+  profile.name = currentUser.value?.displayName || profile.name
+  profile.role = roleLabel.value
+})
+
 function activateSection(id) {
   window.clearTimeout(menuTimer)
   clickingSection.value = id
@@ -106,13 +113,14 @@ function activateSection(id) {
 }
 
 function openProfileEditor() {
-  Object.assign(profileDraft, profile)
+  Object.assign(profileDraft, { name: profile.name, bio: profile.bio })
   showProfileEditor.value = true
 }
 
 function saveProfile() {
   if (!profileDraft.name.trim()) return ElMessage.warning('昵称不能为空')
-  Object.assign(profile, { name: profileDraft.name.trim(), role: profileDraft.role.trim(), bio: profileDraft.bio.trim() })
+  Object.assign(profile, { name: profileDraft.name.trim(), bio: profileDraft.bio.trim() })
+  updateProfile({ displayName: profileDraft.name.trim() })
   showProfileEditor.value = false
   ElMessage.success('个人资料已更新')
 }
@@ -192,6 +200,11 @@ function removeFavorite(item) {
             <button v-for="stat in stats" :key="stat.label" type="button" @click="activateSection(stat.section)">
               <span class="stat-symbol">{{ stat.icon }}</span><span><small>{{ stat.label }}</small><strong>{{ stat.value }}</strong></span><i>→</i>
             </button>
+          </section>
+
+          <section v-if="isExpert" class="expert-entry">
+            <div><span>文化专家权限</span><h2>知识条目管理</h2><p>你可以提交新的知识条目，或修订现有知识卡片内容。</p></div>
+            <button type="button" @click="router.push({ path: '/knowledge', query: { expert: 'edit' } })">进入专家工作台 →</button>
           </section>
 
           <section class="profile-block history-block">
@@ -327,7 +340,7 @@ function removeFavorite(item) {
 
     <Transition name="editor-fade">
       <div v-if="showProfileEditor" class="editor-backdrop" @click.self="showProfileEditor = false">
-        <form class="profile-editor" @submit.prevent="saveProfile"><header><h2>编辑个人资料</h2><button type="button" aria-label="关闭" @click="showProfileEditor = false">×</button></header><label>昵称<input v-model="profileDraft.name" maxlength="16" /></label><label>身份标签<input v-model="profileDraft.role" maxlength="24" /></label><label>个人简介<textarea v-model="profileDraft.bio" rows="4" maxlength="100"></textarea></label><footer><button type="button" @click="showProfileEditor = false">取消</button><button type="submit">保存资料</button></footer></form>
+        <form class="profile-editor" @submit.prevent="saveProfile"><header><h2>编辑个人资料</h2><button type="button" aria-label="关闭" @click="showProfileEditor = false">×</button></header><label>昵称<input v-model="profileDraft.name" maxlength="16" /></label><label class="locked-role">注册身份（不可更改）<input :value="profile.role" disabled /><small>身份由注册时的选择确定，如需其他身份请注册新账户。</small></label><label>个人简介<textarea v-model="profileDraft.bio" rows="4" maxlength="100"></textarea></label><footer><button type="button" @click="showProfileEditor = false">取消</button><button type="submit">保存资料</button></footer></form>
       </div>
     </Transition>
     <Transition name="editor-fade">
@@ -346,6 +359,7 @@ function removeFavorite(item) {
 .profile-menu{padding:0 24px}.profile-menu button{position:relative;width:100%;height:65px;display:flex;align-items:center;gap:17px;padding:0 10px;color:rgba(231,226,219,.7);background:transparent;border:0;border-bottom:1px solid rgba(255,255,255,.055);font-size:15px;cursor:pointer;transition:.24s}.profile-menu button:last-child{border-bottom:0}.menu-icon{width:27px;color:#d6d2ca;font-size:24px}.profile-menu strong{font-weight:400}.profile-menu button i{position:absolute;right:0;width:8px;height:8px;background:#d5b176;border-radius:50%;box-shadow:0 0 10px rgba(213,177,118,.4)}.profile-menu button:hover{color:#dfb979;background:linear-gradient(90deg,rgba(205,158,92,.08),transparent);transform:translateX(4px)}.profile-menu button.active,.profile-menu button.active .menu-icon{color:#e3bd80}.profile-menu button.is-clicking{animation:menu-click .4s ease}@keyframes menu-click{45%{color:#17120c;background:#d7b47c;transform:translateX(4px) scale(.97)}}
 .profile-content{min-width:0}.publish-row{height:54px;display:flex;justify-content:flex-end}.publish-row button,.primary-action{height:42px;padding:0 24px;color:#17120c;background:linear-gradient(110deg,#cfad76,#ead3ad);border:1px solid #dec08f;border-radius:7px;font-weight:600;cursor:pointer;transition:.25s}.publish-row button span,.primary-action span{margin-left:12px;font-size:20px}.publish-row button:hover,.primary-action:hover{transform:translateY(-2px);box-shadow:0 9px 24px rgba(0,0,0,.3)}
 .stat-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:17px}.stat-cards button{height:112px;padding:0 20px;display:grid;grid-template-columns:58px 1fr auto;align-items:center;text-align:left;color:#d7bd92;background:linear-gradient(135deg,rgba(24,24,22,.93),rgba(12,13,13,.91));border:1px solid rgba(255,255,255,.12);border-radius:9px;cursor:pointer;transition:.28s}.stat-symbol{font-size:42px}.stat-cards small{display:block;color:#d5b47e;font-size:13px}.stat-cards strong{display:block;margin-top:5px;color:#dfbb82;font-family:Georgia,serif;font-size:34px;font-weight:400}.stat-cards i{color:rgba(222,195,153,.58);font-style:normal;font-size:19px}.stat-cards button:hover{border-color:rgba(211,168,103,.52);box-shadow:0 13px 30px rgba(0,0,0,.26);transform:translateY(-5px)}
+.expert-entry{min-height:92px;margin-top:18px;padding:16px 22px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(100deg,rgba(70,46,25,.36),rgba(17,19,18,.92));border:1px solid rgba(212,170,103,.35);border-radius:9px}.expert-entry span{color:#b99561;font-size:9px;letter-spacing:2px}.expert-entry h2{margin:4px 0;color:#dfc08f;font-size:17px;font-weight:500}.expert-entry p{margin:0;color:rgba(225,218,208,.47);font-size:11px}.expert-entry button{height:40px;padding:0 17px;color:#d9b477;background:transparent;border:1px solid rgba(210,167,101,.44);border-radius:6px;cursor:pointer}.expert-entry button:hover{color:#17120c;background:#d8b67f}.locked-role input:disabled{color:#b8a98f;background:rgba(209,168,103,.06);cursor:not-allowed}.locked-role small{color:rgba(224,217,207,.38);font-size:10px;line-height:1.5}
 .profile-block{margin-top:30px}.profile-block header{height:42px;display:flex;align-items:flex-start;justify-content:space-between;padding:0 7px}.profile-block h2{margin:0;color:#ddd5ca;font-size:17px;font-weight:500}.profile-block header button{color:rgba(225,216,203,.56);background:none;border:0;cursor:pointer}.profile-block header button:hover{color:#dfb77a}.profile-block header span{margin-left:10px;font-size:20px}.history-preview{padding:0 10px;background:rgba(15,16,16,.86);border:1px solid rgba(255,255,255,.1);border-radius:9px}.history-preview article{min-height:88px;display:grid;grid-template-columns:98px minmax(230px,1fr) 120px 160px 92px 94px;align-items:center;gap:16px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.065)}.history-preview article:last-child{border:0}.history-preview img{width:98px;height:70px;object-fit:cover;border-radius:6px;filter:brightness(.7) saturate(.8)}.history-preview article>div>strong{display:block;margin-top:7px;overflow:hidden;color:#ded8cf;font-size:13px;font-weight:400;text-overflow:ellipsis;white-space:nowrap}.tag{display:inline-block;padding:4px 8px;color:#8cb7ac;background:rgba(49,105,90,.19);border-radius:4px;font-size:10px}.confidence{display:flex;align-items:center;gap:8px;color:rgba(223,216,206,.55);font-size:12px}.confidence b{color:#ddd5c9;font-size:14px;font-weight:400}.history-preview time{color:rgba(223,216,206,.55);font-size:12px}.feedback-status{color:#6ea991;font-size:12px}.feedback-status i{width:6px;height:6px;margin-left:7px;display:inline-block;background:currentColor;border-radius:50%}.history-preview article>button{height:38px;color:#d3b57f;background:transparent;border:1px solid rgba(199,158,95,.35);border-radius:6px;font-size:12px;cursor:pointer}.history-preview article>button:hover{color:#17120c;background:#d6b57f}
 .favorite-grid{position:relative;display:grid;grid-template-columns:repeat(5,1fr);gap:16px}.favorite-grid article{min-width:0;height:220px;overflow:hidden;background:#101111;border:1px solid rgba(255,255,255,.12);border-radius:8px;cursor:pointer;transition:.28s}.favorite-image{height:143px;background-repeat:no-repeat;background-size:cover;filter:brightness(.67) saturate(.8);transition:.4s}.favorite-copy{padding:8px 10px}.favorite-copy .tag{float:left;margin-right:7px;padding:3px 6px}.favorite-copy h3{margin:1px 0 7px;overflow:hidden;color:#ded8ce;font-size:12px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}.favorite-copy small{color:rgba(226,218,207,.48);font-size:10px}.favorite-grid article:hover{border-color:rgba(211,168,103,.48);box-shadow:0 14px 28px rgba(0,0,0,.35);transform:translateY(-5px)}.favorite-grid article:hover .favorite-image{filter:brightness(.82) saturate(.95);transform:scale(1.04)}.carousel-next{position:absolute;right:-49px;top:83px;width:40px;height:40px;color:#dbc08f;background:#171716;border:1px solid rgba(214,175,111,.3);border-radius:50%;font-size:25px;cursor:pointer}
 .section-heading{height:108px;display:flex;align-items:flex-start;justify-content:space-between;padding-top:14px}.section-heading h2{margin:0 0 8px;color:#ded2c3;font-family:'STSong','SimSun',serif;font-size:38px;font-weight:500;letter-spacing:.12em}.section-heading p{margin:0;color:rgba(226,218,207,.56);font-size:14px}.primary-action{min-width:174px;height:54px;margin-top:10px;font-size:15px}.filter-bar{display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(255,255,255,.14);border-radius:9px;background:rgba(11,12,12,.78)}.works-filters{width:min(100%,650px);height:52px;margin-bottom:22px}.filter-group{height:100%;display:flex;align-items:center}.filter-group button{position:relative;height:100%;min-width:86px;padding:0 17px;color:rgba(229,222,211,.66);background:transparent;border:0;cursor:pointer;transition:.22s}.filter-group button::after{position:absolute;right:18px;bottom:0;left:18px;height:2px;background:#d2a866;content:'';opacity:0;transform:scaleX(.4);transition:.22s}.filter-group button:hover,.filter-group button.active{color:#e2bb7c}.filter-group button.active::after{opacity:1;transform:scaleX(1)}.visibility-group{border-left:1px solid rgba(255,255,255,.09)}
