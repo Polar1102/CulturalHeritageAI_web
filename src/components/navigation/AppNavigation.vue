@@ -7,7 +7,9 @@ import UserNavigation from './UserNavigation.vue'
 
 const { isAuthenticated } = useAuthSession()
 const route = useRoute()
-const showUserNavigation = computed(() => isAuthenticated.value || route.name === 'profile')
+const showUserNavigation = computed(() =>
+  isAuthenticated.value || ['profile', 'publish-work'].includes(route.name),
+)
 </script>
 
 <template>
