@@ -2,17 +2,15 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import porcelainVase from '../../assets/images/porcelain-vase.png'
-import porcelainBackdrop from '../../assets/images/recognition-porcelain-bg.png'
-import maskArtwork from '../../assets/images/home-hero-mask.png'
-import tieDyeArtwork from '../../assets/images/tie-dye-demo.png'
+import { galleryWorks, resolveHeritageImage } from '../../data/heritageContent'
+import { useUserLibrary } from '../../stores/userLibrary'
 
 const route = useRoute()
 const router = useRouter()
 const keyword = ref('')
 const clickedCategory = ref('')
-const publishInput = ref(null)
 const likedWorks = ref(new Set())
+const { isFavorite, toggleFavorite } = useUserLibrary()
 let categoryTimer
 
 const categories = [
@@ -24,17 +22,7 @@ const categories = [
   { id: 'popular', label: '热门' },
 ]
 
-const works = [
-  { id: 301, title: '青花缠枝莲纹梅瓶', author: '墨染青花', category: 'porcelain', tag: '瓷器', likes: 326, image: porcelainVase, position: '50% 46%', layout: 'tall' },
-  { id: 302, title: '苏绣《玉堂富贵》局部', author: '绣时光', category: 'embroidery', tag: '刺绣', likes: 278, image: tieDyeArtwork, position: '34% 55%', layout: 'tall', tone: 'warm' },
-  { id: 303, title: '京剧脸谱 · 关羽', author: '颜如戏', category: 'mask', tag: '脸谱', likes: 412, image: maskArtwork, position: '24% 50%', layout: 'tall' },
-  { id: 304, title: '青花缠枝牡丹纹碗', author: '瓷语者', category: 'porcelain', tag: '瓷器', likes: 189, image: porcelainBackdrop, position: '91% 38%' },
-  { id: 305, title: '粤绣 · 百鸟朝凤（局部）', author: '南粤绣娘', category: 'embroidery', tag: '刺绣', likes: 156, image: tieDyeArtwork, position: '73% 42%', tone: 'warm' },
-  { id: 306, title: '京剧脸谱 · 张飞', author: '戏里乾坤', category: 'mask', tag: '脸谱', likes: 204, image: maskArtwork, position: '17% 49%' },
-  { id: 307, title: '青花荷塘清趣图盘', author: '景德镇记忆', category: 'porcelain', tag: '瓷器', likes: 167, image: porcelainVase, position: '50% 82%', tone: 'soft' },
-  { id: 308, title: '苏绣 · 云鹤延年', author: '绣艺江南', category: 'embroidery', tag: '刺绣', likes: 231, image: tieDyeArtwork, position: '84% 65%', tone: 'deep' },
-  { id: 309, title: '京剧脸谱 · 曹操', author: '戏韵人生', category: 'mask', tag: '脸谱', likes: 184, image: maskArtwork, position: '34% 50%', tone: 'deep' },
-]
+const works = galleryWorks
 
 const activeCategory = computed(() => {
   const category = String(route.query.category || 'all')
@@ -76,11 +64,11 @@ function toggleLike(id) {
   likedWorks.value = next
 }
 
-function publishWork(event) {
-  const file = event.target.files?.[0]
-  if (file) ElMessage.success(`已选择作品：${file.name}`)
-  event.target.value = ''
+function toggleWorkFavorite(work) {
+  const added = toggleFavorite(work, 'work')
+  ElMessage.success(added ? '已加入“我的收藏”' : '已取消收藏')
 }
+
 </script>
 
 <template>
@@ -108,8 +96,7 @@ function publishWork(event) {
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
           </button>
         </form>
-        <input ref="publishInput" hidden type="file" accept="image/*" @change="publishWork" />
-        <button class="publish-work" type="button" @click="publishInput?.click()">发布作品</button>
+        <button class="publish-work" type="button" @click="router.push('/profile/works/publish')">发布作品</button>
       </div>
     </section>
 
@@ -123,7 +110,7 @@ function publishWork(event) {
         @click="router.push(`/work/${work.id}`)"
         @keydown.enter="router.push(`/work/${work.id}`)"
       >
-        <div class="square-card__image" :style="{ backgroundImage: `url(${work.image})`, backgroundPosition: work.position }"></div>
+        <div class="square-card__image" :style="{ backgroundImage: `url(${resolveHeritageImage(work.imageKey)})`, backgroundPosition: work.position }"></div>
         <div class="square-card__shade"></div>
         <div class="square-card__meta">
           <div class="square-card__title"><h2>{{ work.title }}</h2><span>{{ work.tag }}</span></div>
@@ -131,6 +118,16 @@ function publishWork(event) {
             <span class="author-avatar">{{ work.author.slice(0, 1) }}</span>
             <small>{{ work.author }}</small>
             <button
+              class="favorite-button"
+              type="button"
+              :class="{ collected: isFavorite('work', work.id) }"
+              :aria-label="isFavorite('work', work.id) ? '取消收藏' : '收藏作品'"
+              @click.stop="toggleWorkFavorite(work)"
+            >
+              {{ isFavorite('work', work.id) ? '★' : '☆' }}
+            </button>
+            <button
+              class="like-button"
               type="button"
               :class="{ liked: likedWorks.has(work.id) }"
               :aria-label="likedWorks.has(work.id) ? '取消喜欢' : '喜欢作品'"
@@ -235,8 +232,10 @@ function publishWork(event) {
 .square-card__footer { margin-top: 11px; display: flex; align-items: center; color: rgba(225,220,212,.6); }
 .author-avatar { width: 23px; height: 23px; display: grid; place-items: center; color: #2a2118; background: #c7b291; border-radius: 50%; font-size: 9px; }
 .square-card__footer small { margin-left: 7px; font-size: 11px; }
-.square-card__footer button { margin-left: auto; padding: 3px; color: rgba(235,231,225,.65); background: transparent; border: 0; font-family: inherit; font-size: 12px; cursor: pointer; transition: color .22s ease, transform .22s ease; }
-.square-card__footer button:hover,.square-card__footer button.liked { color: #dfae76; transform: scale(1.08); }
+.square-card__footer button { padding: 3px; color: rgba(235,231,225,.65); background: transparent; border: 0; font-family: inherit; font-size: 12px; cursor: pointer; transition: color .22s ease, transform .22s ease; }
+.square-card__footer .favorite-button { margin-left: auto; color: #d8ad6f; font-size: 18px; line-height: 1; }
+.square-card__footer .like-button { margin-left: 8px; }
+.square-card__footer button:hover,.square-card__footer button.liked,.square-card__footer button.collected { color: #efbd72; transform: scale(1.1); }
 .square-card:hover { z-index: 2; border-color: rgba(215,174,111,.42); box-shadow: 0 18px 42px rgba(0,0,0,.42), 0 0 0 1px rgba(215,174,111,.04); transform: translateY(-6px); }
 .square-card:hover .square-card__image { filter: brightness(.9) saturate(1.04); transform: scale(1.045); }
 .square-card:active { transform: translateY(-2px) scale(.985); }

@@ -1,5 +1,6 @@
 <script setup>
 import { onBeforeUnmount, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import porcelainBackground from '../../assets/images/recognition-porcelain-bg.png'
 
@@ -9,6 +10,8 @@ const categories = [
   { id: 'embroidery', label: '刺绣' },
   { id: 'mask', label: '脸谱' },
 ]
+
+const router = useRouter()
 
 const fileInput = ref(null)
 const selectedCategory = ref('auto')
@@ -65,7 +68,8 @@ function startRecognition() {
   recognizing.value = true
   recognitionTimer = window.setTimeout(() => {
     recognizing.value = false
-    ElMessage.success('演示识读完成，结果页将在后续界面中接入')
+    ElMessage.success('识读完成，正在生成知识结果')
+    router.push({ name: 'recognition-result', query: { category: selectedCategory.value === 'auto' ? 'porcelain' : selectedCategory.value } })
   }, 900)
 }
 
@@ -165,7 +169,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <button class="history-button" type="button" @click="ElMessage.info('暂无识读历史')">
+        <button class="history-button" type="button" @click="router.push({ name: 'profile', query: { section: 'history' } })">
           <span>查看识读历史</span><b>›</b>
         </button>
       </aside>
