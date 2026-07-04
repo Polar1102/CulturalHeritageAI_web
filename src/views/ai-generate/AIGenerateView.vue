@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import porcelainBackground from '../../assets/images/recognition-porcelain-bg.png'
+import { useRecognitionSession } from '../../stores/recognitionSession'
 
 const categories = [
   { id: 'auto', label: '自动判断' },
@@ -12,11 +13,13 @@ const categories = [
 ]
 
 const router = useRouter()
+const { setRecognitionTask } = useRecognitionSession()
 
 const fileInput = ref(null)
 const selectedCategory = ref('auto')
 const clickingCategory = ref('')
 const previewUrl = ref('')
+const selectedFileName = ref('')
 const isDragging = ref(false)
 const recognizing = ref(false)
 let categoryTimer
@@ -45,8 +48,12 @@ function acceptFile(file) {
     ElMessage.warning('图片大小不能超过 12MB')
     return
   }
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
-  previewUrl.value = URL.createObjectURL(file)
+  const reader = new FileReader()
+  reader.addEventListener('load', () => {
+    previewUrl.value = String(reader.result || '')
+    selectedFileName.value = file.name
+  }, { once: true })
+  reader.readAsDataURL(file)
 }
 
 function onFileChange(event) {
@@ -60,23 +67,22 @@ function onDrop(event) {
 
 function startRecognition() {
   if (!previewUrl.value) {
-    ElMessage.info('请先选择一张文物图片')
-    openFileDialog()
+    ElMessage.warning('请选择文物照片')
     return
   }
   if (recognizing.value) return
   recognizing.value = true
+  const category = selectedCategory.value
+  setRecognitionTask({ imageData: previewUrl.value, fileName: selectedFileName.value, category })
   recognitionTimer = window.setTimeout(() => {
     recognizing.value = false
-    ElMessage.success('识读完成，正在生成知识结果')
-    router.push({ name: 'recognition-result', query: { category: selectedCategory.value === 'auto' ? 'porcelain' : selectedCategory.value } })
-  }, 900)
+    router.push({ name: 'recognition-analysis' })
+  }, 260)
 }
 
 onBeforeUnmount(() => {
   window.clearTimeout(categoryTimer)
   window.clearTimeout(recognitionTimer)
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
 })
 </script>
 
@@ -140,7 +146,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <button class="recognize-button" type="button" :disabled="recognizing" @click="startRecognition">
+          <button class="recognize-button" :class="{ 'is-unavailable': !previewUrl }" type="button" :disabled="recognizing" :aria-disabled="!previewUrl" @click="startRecognition">
             <span>{{ recognizing ? '正在识读…' : '开始识读' }}</span>
             <svg viewBox="0 0 30 18" aria-hidden="true"><path d="M2 9h25M20 2l7 7-7 7" /></svg>
           </button>
@@ -345,9 +351,11 @@ onBeforeUnmount(() => {
   border-radius: 13px;
   box-shadow: 0 24px 70px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.025);
   backdrop-filter: blur(15px);
+  display: flex;
+  flex-direction: column;
 }
 
-.parameters-card__body { padding: 38px 29px 0; }
+.parameters-card__body { min-height: 0; padding: 38px 29px 28px; flex: 1; }
 
 .parameters-card__heading { display: flex; align-items: center; gap: 13px; }
 .parameters-card__heading svg { width: 27px; fill: none; stroke: #c69a5e; stroke-linecap: round; stroke-width: 1.6; }
@@ -416,6 +424,8 @@ onBeforeUnmount(() => {
 .recognize-button:hover svg { transform: translateX(6px); }
 .recognize-button:active { transform: scale(.98); }
 .recognize-button:disabled { opacity: .72; cursor: wait; }
+.recognize-button.is-unavailable { color: rgba(218,207,190,.37); background: linear-gradient(105deg,#38342e,#4a4339); border-color: rgba(222,191,143,.16); box-shadow: none; cursor: not-allowed; }
+.recognize-button.is-unavailable:hover { color: rgba(218,207,190,.37); background: linear-gradient(105deg,#38342e,#4a4339); box-shadow: none; transform: none; }
 
 .result-flow { margin-top: 49px; display: flex; align-items: center; justify-content: space-between; color: #c9a16a; }
 .result-flow > div { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
@@ -427,7 +437,7 @@ onBeforeUnmount(() => {
 .history-button {
   width: 100%;
   height: 62px;
-  margin-top: 40px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -451,7 +461,7 @@ onBeforeUnmount(() => {
   .upload-stage h1 { margin-top: 28px; font-size: 40px; }
   .upload-stage p { font-size: 20px; }
   .choose-file { width: 240px; height: 70px; margin-top: 36px; font-size: 20px; }
-  .parameters-card__body { padding: 46px 36px 0; }
+  .parameters-card__body { padding: 46px 36px 30px; }
   .parameters-card__heading svg { width: 31px; }
   .parameters-card h2 { font-size: 28px; }
   .parameters-card__label { margin-top: 36px; font-size: 18px; }

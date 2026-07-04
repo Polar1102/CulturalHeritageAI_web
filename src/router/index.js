@@ -4,6 +4,9 @@ import LoginView from '../views/login/LoginView.vue'
 import HomeView from '../views/home/HomeView.vue'
 import AIGenerateView from '../views/ai-generate/AIGenerateView.vue'
 import RecognitionResultView from '../views/ai-generate/RecognitionResultView.vue'
+import RecognitionAnalysisView from '../views/ai-generate/RecognitionAnalysisView.vue'
+import KnowledgeCardView from '../views/ai-generate/KnowledgeCardView.vue'
+import KnowledgeGraphView from '../views/ai-generate/KnowledgeGraphView.vue'
 import GalleryView from '../views/gallery/GalleryView.vue'
 import KnowledgeView from '../views/knowledge/KnowledgeView.vue'
 import ProfileView from '../views/profile/ProfileView.vue'
@@ -37,6 +40,21 @@ const router = createRouter({
       path: '/ai-generate/result',
       name: 'recognition-result',
       component: RecognitionResultView,
+    },
+    {
+      path: '/ai-generate/analyzing',
+      name: 'recognition-analysis',
+      component: RecognitionAnalysisView,
+    },
+    {
+      path: '/ai-generate/result/knowledge-card',
+      name: 'recognition-card',
+      component: KnowledgeCardView,
+    },
+    {
+      path: '/ai-generate/result/knowledge-graph',
+      name: 'recognition-graph',
+      component: KnowledgeGraphView,
     },
     {
       path: '/gallery',
