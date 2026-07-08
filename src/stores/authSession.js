@@ -14,6 +14,9 @@ const fallbackAccount = {
   password: '123456',
   role: 'designer',
   displayName: '墨染青花',
+  email: 'moranhua@wenyi.ai',
+  phone: '138 **** 8821',
+  bio: '关注传统工艺与文化遗产数字化研究，希望用设计连接历史与未来。',
 }
 
 function readJson(key, fallback) {
@@ -32,7 +35,9 @@ function loadAccounts() {
 const currentUser = ref(readJson(SESSION_KEY, null))
 const isAuthenticated = computed(() => Boolean(currentUser.value))
 const userRole = computed(() => currentUser.value?.role || 'visitor')
-const roleLabel = computed(() => ROLE_OPTIONS.find((item) => item.id === userRole.value)?.label || '游客')
+const roleLabel = computed(
+  () => ROLE_OPTIONS.find((item) => item.id === userRole.value)?.label || '游客',
+)
 const isExpert = computed(() => isAuthenticated.value && userRole.value === 'expert')
 
 function persistSession(user) {
@@ -42,12 +47,21 @@ function persistSession(user) {
 }
 
 function toSafeUser(user) {
-  return { account: user.account, role: user.role, displayName: user.displayName }
+  return {
+    account: user.account,
+    role: user.role,
+    displayName: user.displayName,
+    email: user.email,
+    phone: user.phone,
+    bio: user.bio,
+  }
 }
 
 function signIn({ account, password }) {
   const normalized = account.trim().toLowerCase()
-  const matched = loadAccounts().find((item) => item.account.toLowerCase() === normalized && item.password === password)
+  const matched = loadAccounts().find(
+    (item) => item.account.toLowerCase() === normalized && item.password === password,
+  )
   if (!matched) return { ok: false, message: '账号或密码不正确' }
   const safeUser = toSafeUser(matched)
   persistSession(safeUser)
@@ -56,10 +70,20 @@ function signIn({ account, password }) {
 
 function register({ account, password, role }) {
   const normalized = account.trim().toLowerCase()
-  if (!ROLE_OPTIONS.some((item) => item.id === role)) return { ok: false, message: '请选择有效的用户身份' }
+  if (!ROLE_OPTIONS.some((item) => item.id === role))
+    return { ok: false, message: '请选择有效的用户身份' }
   const accounts = loadAccounts()
-  if (accounts.some((item) => item.account.toLowerCase() === normalized)) return { ok: false, message: '该账号已注册，请直接登录' }
-  const created = { account: account.trim(), password, role, displayName: account.trim() }
+  if (accounts.some((item) => item.account.toLowerCase() === normalized))
+    return { ok: false, message: '该账号已注册，请直接登录' }
+  const created = {
+    account: account.trim(),
+    password,
+    role,
+    displayName: account.trim(),
+    email: `${normalized}@wenyi.ai`,
+    phone: '待补充',
+    bio: '探索文化遗产背后的故事与智慧。',
+  }
   accounts.push(created)
   window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
   const safeUser = toSafeUser(created)
@@ -67,15 +91,24 @@ function register({ account, password, role }) {
   return { ok: true, user: safeUser }
 }
 
-function updateProfile({ displayName }) {
+function updateProfile({ displayName, email, phone, bio }) {
   if (!currentUser.value) return false
   const accounts = loadAccounts()
   const account = accounts.find((item) => item.account === currentUser.value.account)
   if (account) {
     account.displayName = displayName.trim() || account.displayName
+    account.email = email?.trim() || account.email
+    account.phone = phone?.trim() || account.phone
+    account.bio = bio?.trim() || account.bio
     window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts))
   }
-  persistSession({ ...currentUser.value, displayName: displayName.trim() || currentUser.value.displayName })
+  persistSession({
+    ...currentUser.value,
+    displayName: displayName.trim() || currentUser.value.displayName,
+    email: email?.trim() || currentUser.value.email,
+    phone: phone?.trim() || currentUser.value.phone,
+    bio: bio?.trim() || currentUser.value.bio,
+  })
   return true
 }
 
