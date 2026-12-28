@@ -1,17 +1,23 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { galleryWorks, resolveHeritageImage } from '../../data/heritageContent'
-import { useUserLibrary } from '../../stores/userLibrary'
+import { request } from '../../api/request'
+import { mapWork } from '../../api/heritage'
+import { useAuthSession } from '../../stores/authSession'
 
 const route = useRoute()
 const router = useRouter()
 const keyword = ref('')
 const clickedCategory = ref('')
 const likedWorks = ref(new Set())
-const { isFavorite, toggleFavorite } = useUserLibrary()
+const { isAuthenticated, currentUser } = useAuthSession()
+const favorites = ref(new Set())
+const pending = new Set()
+const isFavorite = (_, id) => favorites.value.has(id)
+const loadMessage = ref('正在加载作品…')
 let categoryTimer
+onBeforeUnmount(() => window.clearTimeout(categoryTimer))
 
 const categories = [
   { id: 'all', label: '全部' },
@@ -22,52 +28,92 @@ const categories = [
   { id: 'popular', label: '热门' },
 ]
 
-const works = galleryWorks
+const works = ref([])
 
 const activeCategory = computed(() => {
   const category = String(route.query.category || 'all')
   return categories.some(item => item.id === category) ? category : 'all'
 })
 
-const visibleWorks = computed(() => {
-  let list = [...works]
-  if (['porcelain', 'embroidery', 'mask'].includes(activeCategory.value)) {
-    list = list.filter(work => work.category === activeCategory.value)
-  }
-  if (activeCategory.value === 'popular') list.sort((a, b) => b.likes - a.likes)
-  if (activeCategory.value === 'latest') list.reverse()
-  const query = keyword.value.trim().toLowerCase()
-  if (query) {
-    list = list.filter(work => `${work.title} ${work.author} ${work.tag}`.toLowerCase().includes(query))
-  }
-  return list
-})
+const page = computed(() => Math.max(1, Number.parseInt(String(route.query.page), 10) || 1))
+const hasNext = ref(false)
+const visibleWorks = works
 
-watch(() => route.query.keyword, value => {
-  if (typeof value === 'string' && value !== keyword.value) keyword.value = value
+watch(() => route.query.keyword, (value) => {
+  keyword.value = typeof value === 'string' ? value : ''
 }, { immediate: true })
 
 function chooseCategory(id) {
   window.clearTimeout(categoryTimer)
   clickedCategory.value = id
   categoryTimer = window.setTimeout(() => { clickedCategory.value = '' }, 420)
-  router.push({ path: '/gallery', query: id === 'all' ? {} : { category: id } })
+  router.push({ name: 'gallery', query: { keyword: route.query.keyword, category: id === 'all' ? undefined : id } })
 }
 
 function submitSearch() {
-  router.replace({ path: '/gallery', query: { ...(activeCategory.value === 'all' ? {} : { category: activeCategory.value }), ...(keyword.value.trim() ? { keyword: keyword.value.trim() } : {}) } })
+  router.replace({ name: 'gallery', query: { category: route.query.category, keyword: keyword.value.trim() || undefined } })
 }
 
-function toggleLike(id) {
-  const next = new Set(likedWorks.value)
-  next.has(id) ? next.delete(id) : next.add(id)
-  likedWorks.value = next
+function changePage(next) {
+  router.push({ name: 'gallery', query: { ...route.query, page: next === 1 ? undefined : next } })
 }
 
-function toggleWorkFavorite(work) {
-  const added = toggleFavorite(work, 'work')
-  ElMessage.success(added ? '已加入“我的收藏”' : '已取消收藏')
+watch([activeCategory, () => route.query.keyword, page, currentUser], async ([category, query, number], _, onCleanup) => {
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  const { signal } = controller
+  works.value = []
+  hasNext.value = false
+  loadMessage.value = '正在加载作品…'
+  try {
+    const { items, hasNext: more } = await request.get('/works/public/page', {
+      params: {
+        sort: category === 'popular' ? 'popular' : 'latest',
+        category: ({ porcelain: 'porcelain', embroidery: 'embroidery', mask: 'facepaint' })[category],
+        keyword: typeof query === 'string' ? query : '',
+        page: number,
+      }, signal,
+    })
+    if (signal.aborted) return
+    works.value = items.map(mapWork)
+    hasNext.value = more
+    favorites.value = new Set(items.filter((item) => item.favorited).map((item) => item.work_id))
+    likedWorks.value = new Set(items.filter((item) => item.liked).map((item) => item.work_id))
+    loadMessage.value = '没有符合条件的作品'
+  } catch (error) {
+    if (!signal.aborted) loadMessage.value = error.message
+  }
+}, { immediate: true })
+
+async function toggleInteraction(id, type) {
+  if (!isAuthenticated.value)
+    return router.push({ name: 'login', query: { redirect: route.fullPath } })
+  const key = `${id}:${type}`
+  const userId = currentUser.value?.userId
+  if (pending.has(key)) return
+  pending.add(key)
+  try {
+    const { action } = await request.post(`/works/${id}/${type}`)
+    if (currentUser.value?.userId !== userId) return
+    const state = type === 'like' ? likedWorks : favorites
+    const next = new Set(state.value)
+    const wasActive = next.has(id)
+    if (['liked', 'favorited'].includes(action)) next.add(id)
+    else next.delete(id)
+    state.value = next
+    if (type === 'like' && wasActive !== next.has(id)) {
+      const work = works.value.find((item) => item.id === id)
+      if (work) work.likes = Math.max(0, work.likes + (next.has(id) ? 1 : -1))
+    }
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    pending.delete(key)
+  }
 }
+
+const toggleLike = (id) => toggleInteraction(id, 'like')
+const toggleWorkFavorite = (work) => toggleInteraction(work.id, 'favorite')
 
 </script>
 
@@ -110,7 +156,7 @@ function toggleWorkFavorite(work) {
         @click="router.push(`/work/${work.id}`)"
         @keydown.enter="router.push(`/work/${work.id}`)"
       >
-        <div class="square-card__image" :style="{ backgroundImage: `url(${resolveHeritageImage(work.imageKey)})`, backgroundPosition: work.position }"></div>
+        <div class="square-card__image" :style="{ backgroundImage: `url(${work.imageUrl})`, backgroundPosition: work.position }"></div>
         <div class="square-card__shade"></div>
         <div class="square-card__meta">
           <div class="square-card__title"><h2>{{ work.title }}</h2><span>{{ work.tag }}</span></div>
@@ -133,21 +179,27 @@ function toggleWorkFavorite(work) {
               :aria-label="likedWorks.has(work.id) ? '取消喜欢' : '喜欢作品'"
               @click.stop="toggleLike(work.id)"
             >
-              {{ likedWorks.has(work.id) ? '♥' : '♡' }} {{ work.likes + (likedWorks.has(work.id) ? 1 : 0) }}
+              {{ likedWorks.has(work.id) ? '♥' : '♡' }} {{ work.likes }}
             </button>
           </div>
         </div>
       </article>
 
       <div v-if="!visibleWorks.length" class="square-empty">
-        <strong>暂未找到相关作品</strong>
-        <button type="button" @click="keyword = ''; chooseCategory('all')">查看全部作品</button>
+        <strong>{{ loadMessage }}</strong>
+        <button type="button" @click="router.push({ name: 'gallery' })">查看全部作品</button>
       </div>
     </section>
+    <nav v-if="page > 1 || hasNext" class="square-pagination" aria-label="作品分页">
+      <button type="button" :disabled="page <= 1" @click="changePage(page - 1)">上一页</button>
+      <span>第 {{ page }} 页</span>
+      <button type="button" :disabled="!hasNext" @click="changePage(page + 1)">下一页</button>
+    </nav>
   </main>
 </template>
 
 <style scoped>
+.square-pagination { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 24px; }
 .knowledge-square {
   min-height: calc(100vh - 78px);
   padding: 24px clamp(28px, 4.3vw, 72px) 28px;

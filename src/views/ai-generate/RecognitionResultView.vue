@@ -8,13 +8,15 @@ import {
   resolveHeritageImage,
 } from '../../data/heritageContent'
 import { useRecognitionSession } from '../../stores/recognitionSession'
-import { useUserLibrary } from '../../stores/userLibrary'
+import { request } from '../../api/request'
+import { useModalFocus } from '../../composables/useModalFocus'
 
 const route = useRoute()
 const router = useRouter()
 const { currentTask } = useRecognitionSession()
-const { submitFeedback } = useUserLibrary()
+const saving = ref(false)
 const showFeedback = ref(false)
+const feedbackDialog = ref(null)
 const feedback = reactive({ type: 'correct', note: '' })
 const category = computed(
   () => currentTask.value?.resultCategory || String(route.query.category || 'porcelain'),
@@ -24,22 +26,22 @@ const card = computed(() => getRecognitionKnowledgeCard(category.value))
 const resultImage = computed(
   () => currentTask.value?.imageData || resolveHeritageImage(result.value.imageKey),
 )
-const alternatives = computed(
-  () =>
-    ({
-      porcelain: [
-        '元代 / 景德镇窑 / 青花 / 梅瓶 / 缠枝莲纹',
-        '明代 / 景德镇窑 / 青花 / 玉壶春瓶 / 缠枝莲纹',
-      ],
-      embroidery: ['清代 / 粤绣 / 套针 / 花鸟题材', '民国 / 苏绣 / 施针 / 折枝花鸟'],
-      mask: ['京剧 / 整脸 / 红色 / 关羽', '京剧 / 十字门脸 / 黑色 / 张飞'],
-    })[category.value] || [],
-)
+const candidates = computed(() => currentTask.value?.results || [])
+const primary = computed(() => candidates.value[0])
+const hasPrediction = computed(() => primary.value && Number(primary.value.confidence) > 0)
+const replay = import.meta.env.VITE_RECOGNITION_REPLAY === 'true'
+const percent = (confidence) => Math.round(Number(confidence) * 100)
 const feedbackOptions = [
   { id: 'correct', label: '正确' },
   { id: 'partial', label: '部分正确' },
   { id: 'wrong', label: '错误' },
 ]
+
+function closeFeedback() {
+  showFeedback.value = false
+}
+
+useModalFocus(showFeedback, feedbackDialog, closeFeedback)
 
 function openFeedback(type) {
   feedback.type = type
@@ -47,23 +49,22 @@ function openFeedback(type) {
   showFeedback.value = true
 }
 
-function sendFeedback() {
+async function sendFeedback() {
+  if (saving.value || !currentTask.value?.backendTaskId) return
   if (feedback.type !== 'correct' && !feedback.note.trim())
     return ElMessage.warning('请补充需要修正的内容')
-  const option = feedbackOptions.find((item) => item.id === feedback.type)
-  const { created } = submitFeedback({
-    sourceId: currentTask.value?.id || result.value.id,
-    imageKey: result.value.imageKey,
-    position: result.value.position,
-    category: category.value,
-    tag: result.value.tag,
-    result: result.value.path.replaceAll('›', '/'),
-    type: feedback.type,
-    typeLabel: option.label,
-    note: feedback.note.trim() || '确认识读结果准确。',
-  })
-  showFeedback.value = false
-  ElMessage.success(created ? '反馈已提交，并同步至个人中心' : '本次识读反馈已更新')
+  saving.value = true
+  try {
+    await request.put(`/recognition-tasks/${currentTask.value.backendTaskId}`, {
+      user_feedback: feedback.type, feedback_text: feedback.note.trim(),
+    })
+    closeFeedback()
+    ElMessage.success('反馈已提交，可在个人中心查看')
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 
@@ -76,7 +77,7 @@ function sendFeedback() {
           <img
             :src="resultImage"
             :style="{ objectPosition: result.position }"
-            :alt="result.title"
+            alt="本次识读图片"
           />
           <div class="artifact-glow"></div>
         </section>
@@ -84,22 +85,21 @@ function sendFeedback() {
         <section class="result-panel">
           <header><h1>识读结果</h1></header>
           <div class="primary-result">
-            <small>匹配度最高</small>
+            <small>{{ hasPrediction ? (replay ? '交付样例回放 · 匹配度最高' : '匹配度最高') : '识读状态' }}</small>
             <div>
-              <h2>{{ result.path.replaceAll('›', '/') }}</h2>
-              <strong>{{ result.confidence }}% <span>置信度</span></strong>
+              <h2>{{ primary?.path || '暂无识读结果' }}</h2>
+              <strong v-if="hasPrediction">{{ percent(primary.confidence) }}% <span>置信度</span></strong>
             </div>
           </div>
           <div class="alternatives">
-            <button v-for="(item, index) in alternatives" :key="item" type="button">
+            <button v-for="(item, index) in candidates.slice(1, 3)" :key="index" type="button" disabled>
               <span>{{ index + 2 }}</span>
-              <p>{{ item }}</p>
-              <b>{{ index === 0 ? '62%' : '41%' }}</b
-              ><i>⌄</i>
+              <p>{{ item.path }}</p>
+              <b>{{ percent(item.confidence) }}%</b>
             </button>
           </div>
 
-          <div class="feedback-row">
+          <div v-if="currentTask?.backendTaskId" class="feedback-row">
             <span>结果反馈</span
             ><button
               v-for="option in feedbackOptions"
@@ -112,8 +112,8 @@ function sendFeedback() {
             </button>
           </div>
 
-          <section class="knowledge-summary">
-            <h2>知识摘要</h2>
+          <section v-if="hasPrediction && category !== 'auto'" class="knowledge-summary">
+            <h2>品类知识示例</h2>
             <article>
               <span>◎</span><strong>文化寓意</strong>
               <p>{{ card.culture }}</p>
@@ -136,7 +136,7 @@ function sendFeedback() {
                 type="button"
                 @click="router.push({ name: 'recognition-graph', query: { category } })"
               >
-                展开知识图谱 ⌘
+                查看品类示例图谱 ⌘
               </button>
             </footer>
           </section>
@@ -145,14 +145,14 @@ function sendFeedback() {
     </div>
 
     <Transition name="fade"
-      ><div v-if="showFeedback" class="feedback-backdrop" @click.self="showFeedback = false">
-        <form class="feedback-dialog" @submit.prevent="sendFeedback">
+      ><div v-if="showFeedback" class="feedback-backdrop" @click.self="closeFeedback">
+        <form ref="feedbackDialog" class="feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="feedback-title" tabindex="-1" @submit.prevent="sendFeedback">
           <header>
             <div>
               <span>RESULT FEEDBACK</span>
-              <h2>反馈识读结果</h2>
+              <h2 id="feedback-title">反馈识读结果</h2>
             </div>
-            <button type="button" @click="showFeedback = false">×</button>
+            <button type="button" aria-label="关闭反馈窗口" @click="closeFeedback">×</button>
           </header>
           <p>反馈将同步至个人中心的“反馈记录”。</p>
           <div class="feedback-options">
@@ -175,8 +175,8 @@ function sendFeedback() {
             ></textarea>
           </label>
           <footer>
-            <button type="button" @click="showFeedback = false">取消</button
-            ><button type="submit">提交反馈</button>
+            <button type="button" @click="closeFeedback">取消</button
+            ><button type="submit" :disabled="saving">提交反馈</button>
           </footer>
         </form>
       </div></Transition

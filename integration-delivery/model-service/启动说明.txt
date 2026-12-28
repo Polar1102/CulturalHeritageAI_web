@@ -1,0 +1,21 @@
+﻿纹鉴 | 图片识别服务部署说明
+
+建议在运行 Spring Boot 的电脑上启动本服务。APP 调用 Spring Boot，由 Spring Boot 转发图片。此包只提供识别接口，无网页、数据库或 APP。
+
+Windows 启动
+1. 完整解压，安装 Python 3.12 x64（安装时勾选 Add Python to PATH）。
+2. 本包已配置付费密钥，无需运行 config.bat。请勿转发、上传仓库或将密钥放入 APP。联调后请联系提供者撤销密钥。
+3. 双击 start.bat，首次联网安装依赖，保持窗口开启。访问 http://127.0.0.1:8000/health 确认服务启动。configured 为 true 只表示已填密钥。访问根地址返回 404 属正常现象。
+4. 按 02-api 里的说明提交图片。Ctrl+C 停止服务。更改配置后需重启。
+
+本服务使用 https://ai-pixel.online/v1 云端推理，没有本地模型权重，无需 GPU。默认模型 gpt-6.3-astra，API_MODE 为 responses。上游需要联网，图片将发送给 Pixel 及其上游，可能计费。仅上传获授权的非敏感图片。
+
+没有密钥时仍可启动、检查 /health 和运行离线接口测试。安装依赖后在本目录 cmd 执行
+.venv\Scripts\python.exe -m unittest
+测试使用模拟响应，不验证真实识图。
+
+其他系统可在 Python 3.12 虚拟环境中复制 .env.example 为 .env，配置后执行
+python -m pip install -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
+
+默认只允许同机访问。若由模型组另行部署，后端只需服务地址及约定的内部口令。跨机部署请使用受控网络和 HTTPS，设置 SERVICE_TOKEN，并限制访问来源和上传大小。不要把本机地址直接填到手机端。

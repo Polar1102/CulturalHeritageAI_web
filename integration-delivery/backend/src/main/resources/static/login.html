@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a31">
+  <title>登录 · 非遗数字平台</title>
+  <link rel="stylesheet" href="/login/login.css">
+  <script src="/login/login.js" defer></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="cover" aria-label="非遗数字平台">
+      <img src="/login/porcelain.png" alt="" fetchpriority="high">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">遗</span>
+        <span>非遗数字平台</span>
+      </div>
+      <div class="caption">
+        <span>景德镇青花瓷</span>
+        <p>缠枝莲纹梅瓶</p>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div class="panel" id="sign-in">
+        <h1>登录平台</h1>
+        <p class="intro">使用你的非遗数字平台账号登录。</p>
+        <form id="login-form" method="post" aria-describedby="login-error">
+          <div class="field">
+            <label for="username">用户名</label>
+            <input id="username" name="username" type="text" autocomplete="username"
+                   autocapitalize="none" spellcheck="false" placeholder="输入用户名" required>
+          </div>
+          <div class="field">
+            <label for="password">密码</label>
+            <div class="password-field">
+              <input id="password" name="password" type="password"
+                     autocomplete="current-password" placeholder="输入密码" required>
+              <button class="reveal" id="reveal" type="button" aria-controls="password">显示密码</button>
+            </div>
+          </div>
+          <p class="form-error" id="login-error" role="alert" hidden></p>
+          <button class="primary" id="login-button" type="submit">
+            <span id="login-label">登 录</span>
+            <span class="arrow" aria-hidden="true">→</span>
+          </button>
+        </form>
+        <p class="auth-switch">还没有账号？ <button id="open-registration" type="button">立即注册</button></p>
+      </div>
+
+      <div class="panel" id="registration" hidden>
+        <h1>注册账号</h1>
+        <p class="intro">创建访客账号，注册成功后自动登录。</p>
+        <form id="register-form" method="post" aria-describedby="register-error">
+          <div class="field">
+            <label for="register-username">用户名</label>
+            <input id="register-username" name="username" type="text" autocomplete="username"
+                   autocapitalize="none" spellcheck="false" placeholder="3–50 个字符"
+                   minlength="3" maxlength="50" required>
+          </div>
+          <div class="field">
+            <label for="register-password">密码</label>
+            <input id="register-password" name="password" type="password" autocomplete="new-password"
+                   placeholder="至少 6 个字符" minlength="6" maxlength="100" required>
+          </div>
+          <div class="field">
+            <label for="register-confirm">确认密码</label>
+            <input id="register-confirm" type="password" autocomplete="new-password"
+                   placeholder="再次输入密码" maxlength="100" required>
+          </div>
+          <p class="form-error" id="register-error" role="alert" hidden></p>
+          <button class="primary" id="register-button" type="submit">
+            <span id="register-label">创建账号</span>
+            <span class="arrow" aria-hidden="true">→</span>
+          </button>
+        </form>
+        <p class="auth-switch">已有账号？ <button id="back-to-login" type="button">返回登录</button></p>
+      </div>
+
+      <div class="panel test-panel" id="account" hidden>
+        <header class="test-header">
+          <div>
+            <h1 id="account-heading" tabindex="-1">登录成功</h1>
+            <p class="account-summary">
+              <strong id="account-name"></strong>
+              <span>用户 ID <span id="account-id"></span></span>
+              <span id="account-role"></span>
+            </p>
+          </div>
+          <button class="secondary" id="logout" type="button">退出登录</button>
+        </header>
+        <section class="test-suite" aria-labelledby="test-heading">
+          <div class="test-title">
+            <h2 id="test-heading">接口测试</h2>
+            <p>点击按钮发送真实请求，控制台同步显示 [API] 日志。</p>
+          </div>
+          <div class="test-controls" id="test-controls">
+            <fieldset>
+              <legend>作品与互动</legend>
+              <div class="test-input-row">
+                <label>作品 ID <input id="test-work-id" type="text" inputmode="numeric" value="1"></label>
+                <label>排序 <select id="test-sort">
+                  <option value="latest">最新</option>
+                  <option value="popular">热门</option>
+                  <option value="favorites">收藏数</option>
+                </select></label>
+              </div>
+              <div class="test-buttons">
+                <button type="button" data-test="works">作品列表</button>
+                <button type="button" data-test="detail">作品详情</button>
+                <button type="button" data-test="comments">作品评论</button>
+                <button type="button" data-test="like-status">点赞状态</button>
+                <button type="button" data-test="favorite-status">收藏状态</button>
+                <button type="button" data-test="like">切换点赞</button>
+                <button type="button" data-test="favorite">切换收藏</button>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>知识与识别</legend>
+              <div class="test-input-row">
+                <label>知识关键词 <input id="test-query" type="search" value="青花"></label>
+              </div>
+              <div class="test-buttons">
+                <button type="button" data-test="statistics">分类统计</button>
+                <button type="button" data-test="graph">作品图谱</button>
+                <button type="button" data-test="search">知识搜索</button>
+                <button type="button" data-test="history">识别记录</button>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>图片上传与识别</legend>
+              <div class="test-input-row">
+                <label>测试图片 <input id="test-image" type="file" accept=".jpg,.jpeg,.png,.gif,.webp"></label>
+              </div>
+              <div class="test-buttons">
+                <button type="button" data-test="upload">上传图片</button>
+                <button type="button" data-test="recognize" disabled>提交识别</button>
+              </div>
+            </fieldset>
+          </div>
+        </section>
+        <div class="test-output">
+          <p id="test-status" role="status">选择一个接口查看响应。</p>
+          <pre id="test-response" tabindex="0" aria-label="接口响应" hidden></pre>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

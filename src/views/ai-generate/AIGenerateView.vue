@@ -1,9 +1,12 @@
 <script setup>
-import { onBeforeUnmount, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import porcelainBackground from '../../assets/images/recognition-porcelain-bg.png'
 import { useRecognitionSession } from '../../stores/recognitionSession'
+import { readFileAsDataUrl, validateImageFile } from '../../utils/imageValidation'
+import { useModalFocus } from '../../composables/useModalFocus'
+import { useAuthSession } from '../../stores/authSession'
 
 const categories = [
   { id: 'auto', label: '自动判断' },
@@ -13,17 +16,31 @@ const categories = [
 ]
 
 const router = useRouter()
+const route = useRoute()
 const { setRecognitionTask } = useRecognitionSession()
+const { isAuthenticated } = useAuthSession()
 
 const fileInput = ref(null)
+const cameraVideo = ref(null)
+const cameraCanvas = ref(null)
+const cameraDialog = ref(null)
 const selectedCategory = ref('auto')
 const clickingCategory = ref('')
 const previewUrl = ref('')
 const selectedFileName = ref('')
 const isDragging = ref(false)
 const recognizing = ref(false)
+const validatingImage = ref(false)
+const showCamera = ref(false)
+const cameraReady = ref(false)
+const cameraError = ref('')
+const cameraFacingMode = ref('environment')
+const cameraSupported = Boolean(navigator.mediaDevices?.getUserMedia)
 let categoryTimer
 let recognitionTimer
+let cameraStream
+
+useModalFocus(showCamera, cameraDialog, () => stopCamera())
 
 function selectCategory(id) {
   window.clearTimeout(categoryTimer)
@@ -38,31 +55,97 @@ function openFileDialog() {
   fileInput.value?.click()
 }
 
-function acceptFile(file) {
+async function acceptFile(file) {
   if (!file) return
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    ElMessage.warning('请选择 JPG、PNG 或 WebP 图片')
-    return
-  }
-  if (file.size > 12 * 1024 * 1024) {
-    ElMessage.warning('图片大小不能超过 12MB')
-    return
-  }
-  const reader = new FileReader()
-  reader.addEventListener('load', () => {
-    previewUrl.value = String(reader.result || '')
+  validatingImage.value = true
+  try {
+    await validateImageFile(file, { maxBytes: 8 * 1024 * 1024, minWidth: 32, minHeight: 32, maxPixels: 20_000_000 })
+    previewUrl.value = await readFileAsDataUrl(file)
     selectedFileName.value = file.name
-  }, { once: true })
-  reader.readAsDataURL(file)
+  } catch (error) {
+    ElMessage.warning(error instanceof Error ? error.message : '图片校验失败')
+  } finally {
+    validatingImage.value = false
+  }
 }
 
 function onFileChange(event) {
   acceptFile(event.target.files?.[0])
+  event.target.value = ''
 }
 
 function onDrop(event) {
   isDragging.value = false
   acceptFile(event.dataTransfer.files?.[0])
+}
+
+function cameraErrorMessage(error) {
+  return {
+    NotAllowedError: '没有获得摄像头权限，请在浏览器设置中允许访问',
+    NotFoundError: '未检测到可用摄像头',
+    NotReadableError: '摄像头正被其他应用占用',
+    SecurityError: '当前环境不允许访问摄像头',
+  }[error?.name] || '摄像头启动失败，请稍后重试'
+}
+
+function stopCamera(closeDialog = true) {
+  cameraStream?.getTracks().forEach((track) => track.stop())
+  cameraStream = null
+  cameraReady.value = false
+  if (cameraVideo.value) cameraVideo.value.srcObject = null
+  if (closeDialog) showCamera.value = false
+}
+
+async function startCamera() {
+  if (!cameraSupported) {
+    ElMessage.warning('当前浏览器不支持摄像头拍摄')
+    return
+  }
+  stopCamera(false)
+  showCamera.value = true
+  cameraError.value = ''
+  await nextTick()
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: cameraFacingMode.value },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+      },
+    })
+    if (!cameraVideo.value) return stopCamera()
+    cameraVideo.value.srcObject = cameraStream
+    await cameraVideo.value.play()
+    cameraReady.value = true
+  } catch (error) {
+    stopCamera(false)
+    cameraError.value = cameraErrorMessage(error)
+  }
+}
+
+async function switchCamera() {
+  cameraFacingMode.value = cameraFacingMode.value === 'environment' ? 'user' : 'environment'
+  await startCamera()
+}
+
+function capturePhoto() {
+  const video = cameraVideo.value
+  const canvas = cameraCanvas.value
+  if (!cameraReady.value || !video || !canvas) return
+  canvas.width = video.videoWidth
+  canvas.height = video.videoHeight
+  canvas.getContext('2d', { alpha: false }).drawImage(video, 0, 0, canvas.width, canvas.height)
+  canvas.toBlob(
+    async (blob) => {
+      if (!blob) return ElMessage.error('拍照失败，请重新尝试')
+      const file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' })
+      await acceptFile(file)
+      stopCamera()
+    },
+    'image/jpeg',
+    0.92,
+  )
 }
 
 function startRecognition() {
@@ -76,13 +159,21 @@ function startRecognition() {
   setRecognitionTask({ imageData: previewUrl.value, fileName: selectedFileName.value, category })
   recognitionTimer = window.setTimeout(() => {
     recognizing.value = false
-    router.push({ name: 'recognition-analysis' })
+    router.push(isAuthenticated.value
+      ? { name: 'recognition-analysis' }
+      : { name: 'login', query: { redirect: '/ai-generate/analyzing' } })
   }, 260)
 }
+
+onMounted(() => {
+  if (route.query.reason === 'missing-task') ElMessage.info('请先选择图片，再开始识读')
+  if (route.query.reason === 'missing-result') ElMessage.info('当前没有可查看的识读结果')
+})
 
 onBeforeUnmount(() => {
   window.clearTimeout(categoryTimer)
   window.clearTimeout(recognitionTimer)
+  stopCamera()
 })
 </script>
 
@@ -113,9 +204,14 @@ onBeforeUnmount(() => {
           <h1 id="upload-title">{{ previewUrl ? '已选择文物图片' : '拖入一张文物图片' }}</h1>
           <p>{{ previewUrl ? '可以重新选择图片，或在右侧设置预期品类' : '支持瓷器、刺绣、脸谱图片，建议主体清晰完整' }}</p>
           <input ref="fileInput" hidden type="file" accept="image/jpeg,image/png,image/webp" @change="onFileChange" />
-          <button class="choose-file" type="button" @click="openFileDialog">
-            <span>{{ previewUrl ? '重新选择' : '选择图片' }}</span>
-          </button>
+          <div class="upload-actions">
+            <button class="choose-file" type="button" :disabled="validatingImage" @click="openFileDialog">
+              <span>{{ validatingImage ? '正在校验…' : previewUrl ? '重新选择' : '选择图片' }}</span>
+            </button>
+            <button class="camera-button" type="button" :disabled="!cameraSupported" @click="startCamera">
+              <span>相机拍摄</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -146,7 +242,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <button class="recognize-button" :class="{ 'is-unavailable': !previewUrl }" type="button" :disabled="recognizing" :aria-disabled="!previewUrl" @click="startRecognition">
+          <button class="recognize-button" :class="{ 'is-unavailable': !previewUrl }" type="button" :disabled="recognizing || validatingImage" :aria-disabled="!previewUrl" @click="startRecognition">
             <span>{{ recognizing ? '正在识读…' : '开始识读' }}</span>
             <svg viewBox="0 0 30 18" aria-hidden="true"><path d="M2 9h25M20 2l7 7-7 7" /></svg>
           </button>
@@ -180,6 +276,26 @@ onBeforeUnmount(() => {
         </button>
       </aside>
     </div>
+
+    <Transition name="camera-fade">
+      <div v-if="showCamera" class="camera-backdrop" role="dialog" aria-modal="true" aria-labelledby="camera-title" @click.self="stopCamera()">
+        <section ref="cameraDialog" class="camera-dialog" tabindex="-1">
+          <header>
+            <div><span>CAMERA CAPTURE</span><h2 id="camera-title">拍摄文物图片</h2></div>
+            <button type="button" aria-label="关闭摄像头" @click="stopCamera()">×</button>
+          </header>
+          <div class="camera-preview">
+            <video v-show="!cameraError" ref="cameraVideo" playsinline muted></video>
+            <div v-if="cameraError" class="camera-error"><strong>摄像头不可用</strong><p>{{ cameraError }}</p><button type="button" @click="startCamera">重新尝试</button></div>
+          </div>
+          <canvas ref="cameraCanvas" hidden></canvas>
+          <footer>
+            <button type="button" :disabled="!cameraReady" @click="switchCamera">切换摄像头</button>
+            <button type="button" :disabled="!cameraReady" @click="capturePhoto">拍摄并使用照片</button>
+          </footer>
+        </section>
+      </div>
+    </Transition>
   </main>
 </template>
 
@@ -310,11 +426,17 @@ onBeforeUnmount(() => {
   letter-spacing: .03em;
 }
 
-.choose-file {
-  position: relative;
-  width: 218px;
-  height: 64px;
+.upload-actions {
   margin-top: 31px;
+  display: flex;
+  gap: 14px;
+}
+
+.choose-file,
+.camera-button {
+  position: relative;
+  width: 176px;
+  height: 64px;
   overflow: hidden;
   color: #f0dfc2;
   background: linear-gradient(110deg, rgba(109,82,47,.88), rgba(144,108,62,.72));
@@ -328,7 +450,8 @@ onBeforeUnmount(() => {
   transition: color .28s ease, background .28s ease, transform .28s ease, box-shadow .28s ease;
 }
 
-.choose-file::before {
+.choose-file::before,
+.camera-button::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -337,10 +460,17 @@ onBeforeUnmount(() => {
   transition: transform .58s ease;
 }
 
-.choose-file span { position: relative; }
-.choose-file:hover { color: #17120c; background: #d9bd91; transform: translateY(-3px); box-shadow: 0 12px 26px rgba(0,0,0,.34), 0 0 20px rgba(211,170,108,.1); }
-.choose-file:hover::before { transform: translateX(130%); }
-.choose-file:active { transform: translateY(0) scale(.97); }
+.choose-file span,
+.camera-button span { position: relative; }
+.choose-file:hover,
+.camera-button:hover { color: #17120c; background: #d9bd91; transform: translateY(-3px); box-shadow: 0 12px 26px rgba(0,0,0,.34), 0 0 20px rgba(211,170,108,.1); }
+.choose-file:hover::before,
+.camera-button:hover::before { transform: translateX(130%); }
+.choose-file:active,
+.camera-button:active { transform: translateY(0) scale(.97); }
+.choose-file:disabled,
+.camera-button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.camera-button { color: #d4b47f; background: rgba(7,8,8,.56); }
 
 .parameters-card {
   height: clamp(515px, 55vh, 610px);
@@ -456,11 +586,49 @@ onBeforeUnmount(() => {
 .history-button:hover { color: #f0d5aa; background: rgba(205,159,95,.07); }
 .history-button:hover b { transform: translateX(5px); }
 
+.camera-backdrop {
+  position: fixed;
+  z-index: 14000;
+  inset: 0;
+  padding: 24px;
+  display: grid;
+  place-items: center;
+  background: rgba(0,0,0,.78);
+  backdrop-filter: blur(8px);
+}
+
+.camera-dialog {
+  width: min(92vw, 880px);
+  padding: 24px;
+  color: #ddd4c8;
+  background: #121313;
+  border: 1px solid rgba(211,169,103,.42);
+  border-radius: 12px;
+  box-shadow: 0 30px 90px rgba(0,0,0,.65);
+}
+
+.camera-dialog header { display: flex; align-items: flex-start; justify-content: space-between; }
+.camera-dialog header span { color: #947950; font-size: 9px; letter-spacing: 2.5px; }
+.camera-dialog h2 { margin: 6px 0 18px; color: #dfc08f; font-size: 27px; font-weight: 500; }
+.camera-dialog header > button { color: #ddd2c4; background: none; border: 0; font-size: 27px; cursor: pointer; }
+.camera-preview { min-height: 420px; display: grid; place-items: center; overflow: hidden; background: #050606; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; }
+.camera-preview video { width: 100%; max-height: 62vh; object-fit: contain; }
+.camera-error { padding: 40px; text-align: center; }
+.camera-error strong { color: #dfbd86; font-size: 20px; }
+.camera-error p { color: rgba(224,216,205,.58); }
+.camera-error button { height: 38px; padding: 0 18px; color: #d8b67d; background: transparent; border: 1px solid rgba(211,169,103,.45); border-radius: 6px; cursor: pointer; }
+.camera-dialog footer { margin-top: 18px; display: flex; justify-content: flex-end; gap: 12px; }
+.camera-dialog footer button { height: 45px; padding: 0 20px; color: #d5b57f; background: transparent; border: 1px solid rgba(211,169,103,.4); border-radius: 7px; cursor: pointer; }
+.camera-dialog footer button:last-child { color: #17120c; background: #d8b67d; }
+.camera-dialog footer button:disabled { opacity: .38; cursor: wait; }
+.camera-fade-enter-active,.camera-fade-leave-active{transition:opacity .2s}.camera-fade-enter-from,.camera-fade-leave-to{opacity:0}
+
 @media (min-width: 1800px) {
   .upload-stage__icon { width: 104px; height: 104px; }
   .upload-stage h1 { margin-top: 28px; font-size: 40px; }
   .upload-stage p { font-size: 20px; }
-  .choose-file { width: 240px; height: 70px; margin-top: 36px; font-size: 20px; }
+  .upload-actions { margin-top: 36px; }
+  .choose-file, .camera-button { width: 205px; height: 70px; font-size: 20px; }
   .parameters-card__body { padding: 46px 36px 30px; }
   .parameters-card__heading svg { width: 31px; }
   .parameters-card h2 { font-size: 28px; }
@@ -506,6 +674,8 @@ onBeforeUnmount(() => {
   .upload-stage__inner { padding: 113px 22px 0; }
   .upload-stage h1 { font-size: 28px; }
   .upload-stage p { font-size: 14px; line-height: 1.7; }
+  .upload-actions { width: 100%; gap: 10px; }
+  .choose-file, .camera-button { width: 50%; height: 54px; font-size: 14px; }
   .parameters-card { height: auto; min-height: 515px; }
   .parameters-card__body { padding-inline: 18px; }
   .category-options { height: auto; grid-template-columns: repeat(2, 1fr); }
@@ -514,6 +684,11 @@ onBeforeUnmount(() => {
   .result-flow { gap: 8px; }
   .result-flow > div { flex-direction: column; gap: 5px; }
   .flow-arrow { font-size: 15px; }
+  .camera-backdrop { padding: 10px; }
+  .camera-dialog { padding: 16px; }
+  .camera-preview { min-height: 260px; }
+  .camera-dialog footer { display: grid; grid-template-columns: 1fr 1fr; }
+  .camera-dialog footer button { padding: 0 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

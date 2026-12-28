@@ -1,0 +1,70 @@
+{
+  "settings": {
+    "analysis": {
+      "tokenizer": {
+        "cjk_ngram_tokenizer": {
+          "type": "ngram",
+          "min_gram": 1,
+          "max_gram": 2,
+          "token_chars": ["letter", "digit"]
+        }
+      },
+      "analyzer": {
+        "cjk_text": {
+          "type": "custom",
+          "tokenizer": "cjk_ngram_tokenizer",
+          "filter": ["lowercase"]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "_class": {
+        "type": "keyword",
+        "index": false,
+        "doc_values": false
+      },
+      "id": {
+        "type": "keyword"
+      },
+      "entity_type": {
+        "type": "keyword"
+      },
+      "entity_id": {
+        "type": "long"
+      },
+      "name": {
+        "type": "text",
+        "analyzer": "cjk_text",
+        "search_analyzer": "standard",
+        "fields": {
+          "keyword": {
+            "type": "keyword"
+          }
+        }
+      },
+      "category": {
+        "type": "keyword"
+      },
+      "description": {
+        "type": "text",
+        "analyzer": "cjk_text",
+        "search_analyzer": "standard"
+      },
+      "cultural_meaning": {
+        "type": "text",
+        "analyzer": "cjk_text",
+        "search_analyzer": "standard"
+      },
+      "tags": {
+        "type": "keyword"
+      },
+      "created_at": {
+        "type": "date",
+        "format": "strict_date_optional_time||yyyy-MM-dd HH:mm:ss"
+      }
+    }
+  }
+}

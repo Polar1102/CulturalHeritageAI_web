@@ -1,24 +1,28 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import maskArtwork from '../../assets/images/home-hero-mask.png'
 import porcelainArtwork from '../../assets/images/recognition-porcelain-bg.png'
 import embroideryArtwork from '../../assets/images/tie-dye-demo.png'
 import { useAuthSession } from '../../stores/authSession'
+import { useModalFocus } from '../../composables/useModalFocus'
+import { request } from '../../api/request'
 
 const route = useRoute()
-const router = useRouter()
 const { isExpert } = useAuthSession()
 const query = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const activeTopic = ref(inferTopic(query.value))
 const isSearching = ref(false)
+const searchResults = ref([])
+const searchMessage = ref('')
 const showEntryEditor = ref(false)
+const entryEditor = ref(null)
 const editingEntryId = ref('')
 const ENTRY_STORAGE_KEY = 'heritage-expert-knowledge-entries-v1'
 const expertEntries = ref(loadExpertEntries())
 const entryDraft = reactive({ title: '', type: '知识卡片', text: '' })
-let searchTimer
+let searchController
 
 const relatedSearches = [
   { text: '找一件清代景德镇窑的青花龙纹瓷器', topic: 'porcelain' },
@@ -85,16 +89,24 @@ function inferTopic(text) {
   return 'mask'
 }
 
-function search(text = query.value, forcedTopic = '') {
+async function search(text = query.value, forcedTopic = '') {
   const value = text.trim() || current.value.prompt.replace('试试：', '')
   query.value = value
   isSearching.value = true
-  window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => {
-    activeTopic.value = forcedTopic || inferTopic(value)
-    isSearching.value = false
-    router.replace({ path: '/knowledge', query: { q: value } })
-  }, 280)
+  searchController?.abort()
+  searchController = new AbortController()
+  const { signal } = searchController
+  activeTopic.value = forcedTopic || inferTopic(value)
+  searchResults.value = []
+  searchMessage.value = '正在查询知识库…'
+  try {
+    searchResults.value = await request.get('/search/knowledge', { params: { q: value }, signal })
+    searchMessage.value = searchResults.value.length ? '' : '知识库未找到匹配结果'
+  } catch {
+    if (!signal.aborted) searchMessage.value = '知识库检索暂不可用，请稍后重试'
+  } finally {
+    if (!signal.aborted) isSearching.value = false
+  }
 }
 
 function openResult(title) {
@@ -107,6 +119,12 @@ function openEntryEditor(entry = null) {
   Object.assign(entryDraft, entry ? { title: entry.title, type: entry.type, text: entry.text } : { title: '', type: '知识卡片', text: '' })
   showEntryEditor.value = true
 }
+
+function closeEntryEditor() {
+  showEntryEditor.value = false
+}
+
+useModalFocus(showEntryEditor, entryEditor, closeEntryEditor)
 
 function editCurrentCard() {
   openEntryEditor({ id: `builtin-${activeTopic.value}`, title: current.value.card.title, type: current.value.card.type, text: current.value.card.text })
@@ -132,10 +150,10 @@ function saveEntry() {
     persistExpertEntries()
     ElMessage.success('知识条目已提交')
   }
-  showEntryEditor.value = false
+  closeEntryEditor()
 }
 
-onBeforeUnmount(() => window.clearTimeout(searchTimer))
+onBeforeUnmount(() => searchController?.abort())
 </script>
 
 <template>
@@ -168,15 +186,25 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
       </header>
 
       <section v-if="isExpert" class="expert-toolbar">
-        <div><span>文化专家工作台</span><p>你拥有知识条目的提交与修订权限，身份不可在账户内更改。</p></div>
-        <div><button type="button" @click="editCurrentCard">修改当前条目</button><button type="button" @click="openEntryEditor()">＋ 提交知识条目</button></div>
+        <div><span>文化专家工作台</span><p>示例知识条目保存在当前浏览器。知识库检索结果来自后端。</p></div>
+        <div><button type="button" @click="editCurrentCard">修改本地示例</button><button type="button" @click="openEntryEditor()">＋ 新建本地条目</button></div>
       </section>
 
       <section v-if="isExpert && currentExpertEntries.length" class="expert-entry-list">
         <article v-for="entry in currentExpertEntries" :key="entry.id"><span>{{ entry.type }}</span><div><h3>{{ entry.title }}</h3><p>{{ entry.text }}</p></div><button type="button" @click="openEntryEditor(entry)">编辑</button></article>
       </section>
 
-      <section class="explore-results" :class="{ 'is-updating': isSearching }">
+      <section v-if="searchMessage || searchResults.length" class="result-stack" aria-live="polite" style="height: auto">
+        <p v-if="searchMessage">{{ searchMessage }}</p>
+        <article v-for="item in searchResults" :key="`${item.entityType}:${item.entityId}`">
+          <h2 v-if="item.entityType !== 'work'">{{ item.name }}</h2>
+          <h2 v-else><RouterLink :to="`/work/${item.entityId}`">{{ item.name }}</RouterLink></h2>
+          <p>{{ item.description }}</p>
+          <p v-if="item.culturalMeaning">{{ item.culturalMeaning }}</p>
+        </article>
+      </section>
+      <p v-if="!searchMessage && !searchResults.length">本地知识示例</p>
+      <section v-if="!searchMessage && !searchResults.length" class="explore-results" aria-label="本地知识示例">
         <div class="result-stack">
           <section class="result-group">
             <h2>— 知识卡片</h2>
@@ -237,8 +265,8 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
     </section>
 
     <Transition name="entry-fade">
-      <div v-if="showEntryEditor" class="entry-backdrop" @click.self="showEntryEditor = false">
-        <form class="entry-editor" @submit.prevent="saveEntry"><header><div><span>EXPERT EDITOR</span><h2>{{ editingEntryId ? '修改知识条目' : '提交知识条目' }}</h2></div><button type="button" @click="showEntryEditor = false">×</button></header><label>条目标题<input v-model="entryDraft.title" maxlength="40" placeholder="请输入准确、清晰的知识条目名称" /></label><label>条目类型<select v-model="entryDraft.type"><option>知识卡片</option><option>文化概念</option><option>工艺条目</option><option>人物条目</option></select></label><label>专业解读<textarea v-model="entryDraft.text" rows="6" maxlength="300" placeholder="请填写可核验的专业知识内容"></textarea></label><p>提交人身份：文化专家 · 身份由注册账户确定</p><footer><button type="button" @click="showEntryEditor = false">取消</button><button type="submit">{{ editingEntryId ? '保存修改' : '提交条目' }}</button></footer></form>
+      <div v-if="showEntryEditor" class="entry-backdrop" @click.self="closeEntryEditor">
+        <form ref="entryEditor" class="entry-editor" role="dialog" aria-modal="true" aria-labelledby="entry-editor-title" tabindex="-1" @submit.prevent="saveEntry"><header><div><span>EXPERT EDITOR</span><h2 id="entry-editor-title">{{ editingEntryId ? '修改知识条目' : '提交知识条目' }}</h2></div><button type="button" aria-label="关闭知识条目编辑器" @click="closeEntryEditor">×</button></header><label>条目标题<input v-model="entryDraft.title" maxlength="40" placeholder="请输入准确、清晰的知识条目名称" /></label><label>条目类型<select v-model="entryDraft.type"><option>知识卡片</option><option>文化概念</option><option>工艺条目</option><option>人物条目</option></select></label><label>专业解读<textarea v-model="entryDraft.text" rows="6" maxlength="300" placeholder="请填写可核验的专业知识内容"></textarea></label><p>提交人身份：文化专家 · 身份由注册账户确定</p><footer><button type="button" @click="closeEntryEditor">取消</button><button type="submit">{{ editingEntryId ? '保存修改' : '提交条目' }}</button></footer></form>
       </div>
     </Transition>
   </main>

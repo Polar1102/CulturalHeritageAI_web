@@ -1,0 +1,30 @@
+﻿纹鉴 | APP 后端接入说明
+
+默认根地址 http://127.0.0.1:8000（仅同机）。服务检查 GET /health，机器可读规范 GET /openapi.json。若 token_required 为 true，识别请求须带 X-Service-Token 请求头，值与服务端 SERVICE_TOKEN 一致。不要向 APP 下发 Pixel 密钥。
+
+一、直接传图片（推荐）
+POST /predict/file，multipart/form-data。file 必填，category 可省略。下列第一条对应瓷器.json 的实测请求，使用维基共享资源 Ming_plate_15th_century_Jingdezhen_kilns_Jiangxi.jpg 的 250px 缩略图。将待测图命名为 sample.jpg，在图片目录运行。第二条演示指定品类。每次提交都可能计费。
+
+curl.exe -F "file=@sample.jpg" http://127.0.0.1:8000/predict/file
+curl.exe -F "file=@sample.jpg" -F "category=瓷器" http://127.0.0.1:8000/predict/file
+
+二、传 Base64
+POST /predict，Content-Type 为 application/json。image_base64 必填，支持纯 Base64 或 data URI，不接收图片 URL。PowerShell 示例可直接构造完整请求。
+
+$img = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path ./sample.jpg).Path))
+$body = @{image_base64=$img;category="瓷器"} | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/predict -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) | ConvertTo-Json -Depth 5
+
+两个接口均限 JPG、PNG、WebP，原图最多 8 MiB，短边至少 32 像素，总像素不超过 2000 万。category 可选瓷器、刺绣、脸谱。自动识别时省略此字段，勿传空字符串。
+
+三、实际响应（HTTP 200）
+{"category":"瓷器","results":[{"path":"未知/未知/青花/盘/花卉纹","confidence":0.86}],"model":"gpt-6.3-astra","score_type":"uncalibrated_estimate"}
+
+目录内三份 JSON 是实测响应。category 为品类，results 按 confidence 降序，最多三条。分值范围 0 到 1，为未校准参考分，无需相加等于 1。model 为请求模型标识。path 按半角 / 分隔，属性位置固定，未知项保留。
+瓷器  朝代 / 窑口 / 釉色 / 器型 / 纹样
+刺绣  绣种 / 针法 / 题材 / 构图
+脸谱  谱式 / 主色 / 人物角色
+无法识别或与指定品类不符时 category 为未知，results 为空数组。先检查数组长度再取第一项。
+
+四、异常处理
+按 HTTP 状态码判断，读取 JSON 的 detail（字符串或校验详情数组）。401 内部口令错误，413 文件过大，422 图片或参数不合法，503 未配置密钥，502 上游鉴权、额度、渠道或响应异常，504 上游超时。建议后端读取超时 90 秒，避免自动重试产生额外费用。

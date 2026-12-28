@@ -1,0 +1,11 @@
+{
+  "category": "瓷器",
+  "results": [
+    {
+      "path": "未知/未知/青花/盘/花卉纹",
+      "confidence": 0.86
+    }
+  ],
+  "model": "gpt-6.3-astra",
+  "score_type": "uncalibrated_estimate"
+}

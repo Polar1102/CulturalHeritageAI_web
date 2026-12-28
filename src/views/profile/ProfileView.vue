@@ -1,15 +1,14 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import avatarUrl from '../../assets/images/default-avatar.svg'
-import porcelainVase from '../../assets/images/porcelain-vase.png'
 import porcelainBackdrop from '../../assets/images/recognition-porcelain-bg.png'
-import maskArtwork from '../../assets/images/home-hero-mask.png'
-import tieDyeArtwork from '../../assets/images/tie-dye-demo.png'
-import { resolveHeritageImage } from '../../data/heritageContent'
-import { useUserLibrary } from '../../stores/userLibrary'
+import { request, resolveApiAssetUrl } from '../../api/request'
+import { fromApiCategory, getWorkImage, mapWork, recognitionPayload, recognitionResults, toApiCategory } from '../../api/heritage'
 import { ROLE_OPTIONS, useAuthSession } from '../../stores/authSession'
+import { useRecognitionSession } from '../../stores/recognitionSession'
+import { useModalFocus } from '../../composables/useModalFocus'
 
 const route = useRoute()
 const router = useRouter()
@@ -20,6 +19,8 @@ const activeSection = ref(
 const clickingSection = ref('')
 const showProfileEditor = ref(false)
 const showWorkEditor = ref(false)
+const profileEditorRoot = ref(null)
+const workEditorRoot = ref(null)
 const openWorkMenu = ref(null)
 const workCategory = ref('all')
 const workVisibility = ref('all')
@@ -37,22 +38,23 @@ const isSettingsEditing = ref(false)
 const showIdentityRequest = ref(false)
 let menuTimer
 
-const {
-  favorites: libraryFavorites,
-  feedbacks: libraryFeedbacks,
-  favoriteCount,
-  feedbackCount,
-  toggleFavorite,
-} = useUserLibrary()
+useModalFocus(showProfileEditor, profileEditorRoot, () => {
+  showProfileEditor.value = false
+})
+useModalFocus(showWorkEditor, workEditorRoot, () => {
+  showWorkEditor.value = false
+})
+
 const { currentUser, roleLabel, userRole, isExpert, updateProfile } = useAuthSession()
+const { setRecognitionTask } = useRecognitionSession()
 const HISTORY_PAGE_SIZE = 4
 
 const profile = reactive({
-  name: currentUser.value?.displayName || '墨染青花',
+  name: currentUser.value?.displayName || '',
   role: roleLabel.value,
-  email: currentUser.value?.email || 'moranhua@wenyi.ai',
-  phone: currentUser.value?.phone || '138 **** 8821',
-  bio: currentUser.value?.bio || '热爱传统纹样与器物之美，\n探索文化遗产背后的故事与智慧。',
+  email: currentUser.value?.email || '',
+  phone: currentUser.value?.phone || '',
+  bio: currentUser.value?.bio || '',
 })
 const profileDraft = reactive({
   name: profile.name,
@@ -84,198 +86,70 @@ const stats = computed(() => [
   { label: '反馈记录', value: feedbackCount.value, icon: '▢', section: 'feedback' },
 ])
 
-const historyItems = ref([
-  {
-    id: 1,
-    image: porcelainVase,
-    position: 'center 62%',
-    category: 'porcelain',
-    tag: '瓷器',
-    title: '青花缠枝莲纹梅瓶',
-    path: '器型—梅瓶  ›  瓷质—青花瓷  ›  纹样—缠枝莲纹  ›  年代—清代',
-    confidence: 86,
-    date: '2024-05-18 14:32',
-    feedback: 'feedback',
-    status: '正确',
-  },
-  {
-    id: 2,
-    image: tieDyeArtwork,
-    position: 'center',
-    category: 'embroidery',
-    tag: '刺绣',
-    title: '苏绣 · 花鸟纹挂屏',
-    path: '工艺—苏绣  ›  题材—花鸟  ›  风格—清代风格',
-    confidence: 82,
-    date: '2024-05-17 10:11',
-    feedback: 'feedback',
-    status: '部分正确',
-  },
-  {
-    id: 3,
-    image: maskArtwork,
-    position: '22% 50%',
-    category: 'mask',
-    tag: '脸谱',
-    title: '京剧脸谱 · 关羽',
-    path: '脸谱类型—整脸  ›  主色—红色  ›  代表人物—关羽',
-    confidence: 91,
-    date: '2024-05-16 16:45',
-    feedback: 'feedback',
-    status: '错误',
-  },
-  {
-    id: 4,
-    image: porcelainBackdrop,
-    position: '78% 52%',
-    category: 'porcelain',
-    tag: '瓷器',
-    title: '青花缠枝莲纹碗',
-    path: '器型—碗  ›  瓷质—青花瓷  ›  纹样—缠枝莲纹  ›  年代—明代',
-    confidence: 78,
-    date: '2024-05-15 09:22',
-    feedback: 'unfeedback',
-    status: '未反馈',
-  },
-  {
-    id: 5,
-    image: tieDyeArtwork,
-    position: '52% 45%',
-    category: 'embroidery',
-    tag: '刺绣',
-    title: '苏绣 · 百鸟朝凤局部',
-    path: '绣种—苏绣  ›  针法—乱针绣  ›  题材—瑞鸟花卉  ›  构图—局部',
-    confidence: 80,
-    date: '2024-05-14 18:05',
-    feedback: 'feedback',
-    status: '正确',
-  },
-  {
-    id: 6,
-    image: porcelainVase,
-    position: 'center 70%',
-    category: 'porcelain',
-    tag: '瓷器',
-    title: '青花折枝花卉纹盘',
-    path: '朝代—明代  ›  窑口—景德镇窑  ›  釉色—青花  ›  器型—盘',
-    confidence: 84,
-    date: '2024-05-13 11:26',
-    feedback: 'unfeedback',
-    status: '未反馈',
-  },
-  {
-    id: 7,
-    image: maskArtwork,
-    position: '38% 48%',
-    category: 'mask',
-    tag: '脸谱',
-    title: '京剧脸谱 · 张飞',
-    path: '谱式—整脸  ›  主色—黑色  ›  人物角色—张飞',
-    confidence: 88,
-    date: '2024-05-12 16:12',
-    feedback: 'feedback',
-    status: '部分正确',
-  },
-])
+const historyItems = ref([])
+const myWorks = ref([])
+const workFavorites = ref([])
+const libraryFavorites = computed(() => workFavorites.value)
+const favoriteCount = computed(() => libraryFavorites.value.length)
+const libraryFeedbacks = computed(() => historyItems.value.filter((item) => item.type))
+const feedbackCount = computed(() => libraryFeedbacks.value.length)
+const profileError = ref('')
+const images = new Set()
+const dataController = new AbortController()
+let active = true
 
-const myWorks = ref([
-  {
-    id: 101,
-    image: porcelainVase,
-    position: 'center 58%',
-    category: 'porcelain',
-    tag: '瓷器',
-    title: '青花缠枝莲纹梅瓶',
-    visibility: 'public',
-    views: '1.2k',
-    likes: 256,
-    stars: 98,
-  },
-  {
-    id: 102,
-    image: tieDyeArtwork,
-    position: 'center 35%',
-    category: 'embroidery',
-    tag: '刺绣',
-    title: '苏绣 · 百鸟朝凤（局部）',
-    visibility: 'public',
-    views: 863,
-    likes: 192,
-    stars: 76,
-  },
-  {
-    id: 103,
-    image: maskArtwork,
-    position: '18% 50%',
-    category: 'mask',
-    tag: '脸谱',
-    title: '京剧脸谱 · 关羽',
-    visibility: 'public',
-    views: '2.1k',
-    likes: 412,
-    stars: 153,
-  },
-  {
-    id: 104,
-    image: porcelainBackdrop,
-    position: '75% 55%',
-    category: 'porcelain',
-    tag: '瓷器',
-    title: '青花花卉纹碗',
-    visibility: 'private',
-    views: 235,
-    likes: 42,
-    stars: 16,
-  },
-  {
-    id: 105,
-    image: tieDyeArtwork,
-    position: '24% 70%',
-    category: 'embroidery',
-    tag: '刺绣',
-    title: '苏绣 · 喜上眉梢（局部）',
-    visibility: 'public',
-    views: 673,
-    likes: 158,
-    stars: 61,
-  },
-  {
-    id: 106,
-    image: maskArtwork,
-    position: '38% 48%',
-    category: 'mask',
-    tag: '脸谱',
-    title: '京剧脸谱 · 张飞',
-    visibility: 'private',
-    views: 544,
-    likes: 121,
-    stars: 48,
-  },
-  {
-    id: 107,
-    image: porcelainBackdrop,
-    position: '54% 64%',
-    category: 'porcelain',
-    tag: '瓷器',
-    title: '青花折枝花卉纹盘',
-    visibility: 'public',
-    views: '1.1k',
-    likes: 213,
-    stars: 87,
-  },
-  {
-    id: 108,
-    image: tieDyeArtwork,
-    position: '78% 45%',
-    category: 'embroidery',
-    tag: '刺绣',
-    title: '刺绣 · 祥云纹（局部）',
-    visibility: 'public',
-    views: 380,
-    likes: 86,
-    stars: 35,
-  },
-])
+async function loadWorks() {
+  const rows = await request.get('/works/mine', { signal: dataController.signal })
+  const works = rows.map(mapWork)
+  if (!active) return
+  myWorks.value = works.map((work) => ({ ...work, image: work.visibility === 'public' ? work.imageUrl : '' }))
+  await Promise.all(myWorks.value.map(async (work) => {
+    if (work.image) return
+    const image = await getWorkImage(work, dataController.signal)
+    if (image.startsWith('blob:')) {
+      if (!active) return URL.revokeObjectURL(image)
+      images.add(image)
+    }
+    work.image = image
+  }))
+}
+
+async function loadFavorites() {
+  const rows = await request.get('/works/favorites', { signal: dataController.signal })
+  workFavorites.value = rows.map(mapWork).map((work) => ({ ...work, imageUrl: work.visibility === 'public' ? work.imageUrl : '' }))
+}
+
+async function loadHistory() {
+  const rows = await request.get(`/users/${currentUser.value.userId}/recognition-history`, { signal: dataController.signal })
+  historyItems.value = rows.map((row) => {
+    const payload = recognitionPayload(row.results_json)
+    const category = ({ 瓷器: 'porcelain', 刺绣: 'embroidery', 脸谱: 'mask', 未知: 'auto' })[payload?.category]
+      || fromApiCategory(row.specified_category) || 'auto'
+    const results = recognitionResults(payload)
+    const path = results[0]?.path || '暂无识读结果'
+    const status = { correct: '正确', partial: '部分正确', wrong: '错误' }[row.user_feedback]
+    return {
+      id: row.task_id, category, results, path, title: path, result: path,
+      image: resolveApiAssetUrl(row.image_path), position: 'center', tag: { porcelain: '瓷器', embroidery: '刺绣', mask: '脸谱' }[category] || '自动识读',
+      confidence: Math.round(Number(results[0]?.confidence || 0) * 100),
+      date: String(row.created_at || '').replace('T', ' '),
+      type: row.user_feedback, typeLabel: status, note: row.feedback_text,
+      status: status || '未反馈', feedback: status ? 'feedback' : 'unfeedback',
+    }
+  })
+}
+
+onMounted(async () => {
+  const outcomes = await Promise.allSettled([loadWorks(), loadFavorites(), loadHistory()])
+  if (active && outcomes.some((item) => item.status === 'rejected'))
+    profileError.value = '部分个人数据加载失败，请刷新重试。'
+})
+
+onBeforeUnmount(() => {
+  active = false
+  dataController.abort()
+  for (const url of images) URL.revokeObjectURL(url)
+})
 
 const favoriteWorks = computed(() => libraryFavorites.value.filter((item) => item.type === 'work'))
 const rotatedFavorites = computed(() => {
@@ -399,25 +273,26 @@ function syncProfileDraft() {
   })
 }
 
-function applyProfileDraft() {
+async function applyProfileDraft() {
   if (!profileDraft.name.trim()) return ElMessage.warning('昵称不能为空')
-  Object.assign(profile, {
+  const payload = {
     name: profileDraft.name.trim(),
     bio: profileDraft.bio.trim(),
     email: profileDraft.email.trim(),
     phone: profileDraft.phone.trim(),
-  })
-  updateProfile({
-    displayName: profile.name,
-    email: profile.email,
-    phone: profile.phone,
-    bio: profile.bio,
-  })
-  return true
+  }
+  try {
+    if (!await updateProfile({ ...payload, displayName: payload.name })) return false
+    Object.assign(profile, payload)
+    return true
+  } catch (error) {
+    ElMessage.error(error.message)
+    return false
+  }
 }
 
-function saveProfile() {
-  if (!applyProfileDraft()) return
+async function saveProfile() {
+  if (!await applyProfileDraft()) return
   showProfileEditor.value = false
   ElMessage.success('个人资料已更新')
 }
@@ -432,8 +307,8 @@ function cancelSettingsEdit() {
   isSettingsEditing.value = false
 }
 
-function saveSettingsProfile() {
-  if (!applyProfileDraft()) return
+async function saveSettingsProfile() {
+  if (!await applyProfileDraft()) return
   isSettingsEditing.value = false
   ElMessage.success('账号资料已保存')
 }
@@ -450,9 +325,7 @@ function submitIdentityRequest() {
   if (identityRequest.targetRole === 'expert' && !identityRequest.materialName)
     return ElMessage.warning('申请文化专家需要上传图片证明材料')
   if (!identityRequest.reason.trim()) return ElMessage.warning('请填写身份变更原因')
-  identityRequest.submitted = true
-  showIdentityRequest.value = false
-  ElMessage.success('身份变更请求已提交，等待审核')
+  ElMessage.info('当前后端暂无身份变更申请接口')
 }
 
 function editWork(item) {
@@ -460,28 +333,37 @@ function editWork(item) {
     id: item.id,
     title: item.title,
     category: item.category,
-    description: `记录「${item.title}」的纹样、工艺与文化背景。`,
+    description: item.description,
   })
   openWorkMenu.value = null
   showWorkEditor.value = true
 }
 
-function saveWork() {
+async function saveWork() {
   if (!workDraft.title.trim()) return ElMessage.warning('作品标题不能为空')
-  const item = myWorks.value.find((work) => work.id === workDraft.id)
-  if (item) {
-    item.title = workDraft.title.trim()
-    item.category = workDraft.category
-    item.tag = { porcelain: '瓷器', embroidery: '刺绣', mask: '脸谱' }[workDraft.category]
+  try {
+    await request.put(`/works/${workDraft.id}`, {
+      title: workDraft.title.trim(), category: toApiCategory(workDraft.category),
+      description: workDraft.description.trim(),
+    })
+    await loadWorks()
+    showWorkEditor.value = false
+    ElMessage.success('作品信息已保存')
+  } catch (error) {
+    ElMessage.error(error.message)
   }
-  showWorkEditor.value = false
-  ElMessage.success('作品信息已保存')
 }
 
-function togglePrivacy(item) {
-  item.visibility = item.visibility === 'public' ? 'private' : 'public'
+async function togglePrivacy(item) {
   openWorkMenu.value = null
-  ElMessage.success(item.visibility === 'private' ? '作品已设为私密' : '作品已设为公开')
+  try {
+    const isPublic = item.visibility === 'private'
+    await request.put(`/works/${item.id}`, { is_public: isPublic })
+    await loadWorks()
+    ElMessage.success(isPublic ? '作品已设为公开' : '作品已设为私密')
+  } catch (error) {
+    ElMessage.error(error.message)
+  }
 }
 
 async function deleteWork(item) {
@@ -492,26 +374,51 @@ async function deleteWork(item) {
       cancelButtonText: '取消',
       type: 'warning',
     })
-    myWorks.value = myWorks.value.filter((work) => work.id !== item.id)
-    ElMessage.success('作品已删除')
   } catch {
-    // 用户取消删除时保持原状。
+    return
+  }
+  try {
+    await request.delete(`/works/${item.id}`)
+    await Promise.all([loadWorks(), loadFavorites()])
+    ElMessage.success('作品已删除')
+  } catch (error) {
+    ElMessage.error(error.message)
   }
 }
 
 function rerunRecognition(item) {
-  ElMessage.success(`已将“${item.title}”带入智能识读`)
-  router.push('/ai-generate')
+  setRecognitionTask({ imageData: item.image, imagePath: new URL(item.image).pathname, category: item.category })
+  router.push({ name: 'recognition-analysis' })
 }
 
-function removeFavorite(item) {
-  toggleFavorite(item, item.type)
-  ElMessage.success('已取消收藏')
+function openHistoryResult(item) {
+  setRecognitionTask({
+    imageData: item.image,
+    fileName: item.title,
+    category: item.category,
+    resultCategory: item.category,
+    analyzedAt: item.date,
+    source: 'history',
+    backendTaskId: item.id,
+    results: item.results,
+  })
+  router.push({ name: 'recognition-result', query: { category: item.category } })
+}
+
+async function removeFavorite(item) {
+  try {
+    await request.post(`/works/${item.id}/favorite`)
+    await loadFavorites()
+    ElMessage.success('已更新收藏')
+  } catch (error) {
+    ElMessage.error(error.message)
+  }
 }
 </script>
 
 <template>
   <main class="profile-page" @click.self="openWorkMenu = null">
+    <p v-if="profileError" class="sr-only" role="alert">{{ profileError }}</p>
     <div
       class="profile-ornament profile-ornament--left"
       :style="{ backgroundImage: `url(${porcelainBackdrop})` }"
@@ -581,7 +488,7 @@ function removeFavorite(item) {
             </div>
             <button
               type="button"
-              @click="router.push({ path: '/knowledge', query: { expert: 'edit' } })"
+              @click="router.push({ name: 'knowledge-manage' })"
             >
               进入专家工作台 →
             </button>
@@ -612,7 +519,7 @@ function removeFavorite(item) {
                 ><span class="feedback-status"
                   >{{ item.feedback === 'feedback' ? '已反馈' : '待反馈' }} <i></i
                 ></span>
-                <button type="button" @click="ElMessage.info(`正在打开：${item.title}`)">
+                <button type="button" @click="openHistoryResult(item)">
                   查看结果
                 </button>
               </article>
@@ -637,7 +544,7 @@ function removeFavorite(item) {
                 <div
                   class="favorite-image"
                   :style="{
-                    backgroundImage: `url(${resolveHeritageImage(item.imageKey)})`,
+                    backgroundImage: `url(${item.imageUrl})`,
                     backgroundPosition: item.position,
                   }"
                 ></div>
@@ -824,7 +731,7 @@ function removeFavorite(item) {
               <div class="history-result">
                 <span :class="`result-${item.status}`">{{ item.status }} <i></i></span>
                 <div>
-                  <button type="button" @click="ElMessage.info(`正在打开：${item.title}`)">
+                  <button type="button" @click="openHistoryResult(item)">
                     查看结果</button
                   ><button type="button" @click="rerunRecognition(item)">重新识读</button
                   ><button class="more" type="button">•••</button>
@@ -909,7 +816,7 @@ function removeFavorite(item) {
                 v-if="item.type === 'work'"
                 class="collection-art"
                 :style="{
-                  backgroundImage: `url(${resolveHeritageImage(item.imageKey)})`,
+                  backgroundImage: `url(${item.imageUrl})`,
                   backgroundPosition: item.position,
                 }"
               ></div>
@@ -963,7 +870,7 @@ function removeFavorite(item) {
             <section class="feedback-list">
               <article v-for="item in filteredFeedbacks" :key="item.id">
                 <img
-                  :src="resolveHeritageImage(item.imageKey)"
+                  :src="item.image"
                   :style="{ objectPosition: item.position }"
                   :alt="item.result"
                 />
@@ -983,14 +890,12 @@ function removeFavorite(item) {
                   </div>
                 </div>
                 <div class="feedback-time">
-                  <small>提交时间</small><time>{{ item.submittedAt }}</time>
+                  <small>识读时间</small><time>{{ item.date }}</time>
                 </div>
                 <button
                   type="button"
                   aria-label="查看识读结果"
-                  @click="
-                    router.push({ name: 'recognition-result', query: { category: item.category } })
-                  "
+                  @click="openHistoryResult(item)"
                 >
                   ›
                 </button>
@@ -1180,9 +1085,9 @@ function removeFavorite(item) {
 
     <Transition name="editor-fade">
       <div v-if="showProfileEditor" class="editor-backdrop" @click.self="showProfileEditor = false">
-        <form class="profile-editor" @submit.prevent="saveProfile">
+        <form ref="profileEditorRoot" class="profile-editor" role="dialog" aria-modal="true" aria-labelledby="profile-editor-title" tabindex="-1" @submit.prevent="saveProfile">
           <header>
-            <h2>编辑个人资料</h2>
+            <h2 id="profile-editor-title">编辑个人资料</h2>
             <button type="button" aria-label="关闭" @click="showProfileEditor = false">×</button>
           </header>
           <label>昵称<input v-model="profileDraft.name" maxlength="16" /></label
@@ -1202,9 +1107,9 @@ function removeFavorite(item) {
     </Transition>
     <Transition name="editor-fade">
       <div v-if="showWorkEditor" class="editor-backdrop" @click.self="showWorkEditor = false">
-        <form class="profile-editor" @submit.prevent="saveWork">
+        <form ref="workEditorRoot" class="profile-editor" role="dialog" aria-modal="true" aria-labelledby="work-editor-title" tabindex="-1" @submit.prevent="saveWork">
           <header>
-            <h2>编辑作品</h2>
+            <h2 id="work-editor-title">编辑作品</h2>
             <button type="button" aria-label="关闭" @click="showWorkEditor = false">×</button>
           </header>
           <label>作品标题<input v-model="workDraft.title" maxlength="36" /></label

@@ -1,62 +1,168 @@
 <script setup>
-import { computed } from 'vue'
+import { defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { galleryWorks, knowledgeCards, knowledgeGraphs, resolveHeritageImage } from '../../data/heritageContent'
-import { useUserLibrary } from '../../stores/userLibrary'
+import { request } from '../../api/request'
+import { getWorkImage, mapWork } from '../../api/heritage'
+import { useAuthSession } from '../../stores/authSession'
+const ForceKnowledgeGraph = defineAsyncComponent(() => import('../../components/knowledge/ForceKnowledgeGraph.vue'))
 
 const route = useRoute()
 const router = useRouter()
-const { isFavorite, toggleFavorite } = useUserLibrary()
+const { isAuthenticated, isExpert, currentUser } = useAuthSession()
+const work = ref(null)
+const image = ref('')
+const comments = ref([])
+const favorited = ref(false)
+const status = ref('')
+const saving = ref(false)
+const comment = ref('')
+const proposal = ref('')
+const graph = ref(null)
+const graphMessage = ref('')
+let graphController
 
-const work = computed(() => galleryWorks.find((item) => item.id === Number(route.params.id)) || galleryWorks[0])
-const cards = computed(() => knowledgeCards[work.value.category])
-const graph = computed(() => knowledgeGraphs[work.value.category])
+watch(() => route.params.id, async (id, _, onCleanup) => {
+  const controller = new AbortController()
+  const { signal } = controller
+  onCleanup(() => {
+    controller.abort()
+    graphController?.abort()
+    if (image.value.startsWith('blob:')) URL.revokeObjectURL(image.value)
+  })
+  status.value = '正在加载作品…'
+  work.value = null
+  comments.value = []
+  proposal.value = ''
+  favorited.value = false
+  graph.value = null
+  graphMessage.value = ''
+  try {
+    const item = mapWork(await request.get(`/works/${id}/detail`, { signal }))
+    const url = await getWorkImage(item, signal)
+    if (signal.aborted) {
+      if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+      return
+    }
+    image.value = url
+    work.value = item
+    comments.value = await request.get(`/works/${id}/comments`, { signal })
+    if (isAuthenticated.value)
+      favorited.value = (await request.get(`/works/${id}/favorite`, { signal })).favorited
+  } catch (error) {
+    if (!signal.aborted) status.value = error.message
+  }
+}, { immediate: true })
 
-function collect(item, type) {
-  const added = toggleFavorite(item, type)
-  ElMessage.success(added ? '已加入“我的收藏”' : '已取消收藏')
+async function loadGraph() {
+  graphController?.abort()
+  graphController = new AbortController()
+  const { signal } = graphController
+  graphMessage.value = '正在加载图谱…'
+  try {
+    const [row] = await request.get(`/graph/works/${work.value.id}/subgraph`, { signal })
+    const data = row?.graph
+    if (!data?.nodes?.length) {
+      graphMessage.value = '这件作品暂无图谱数据'
+      return
+    }
+    graph.value = {
+      title: work.value.title,
+      nodes: data.nodes.map((node) => ({
+        id: String(node.graph_id ?? node.id),
+        name: node.properties?.title || node.properties?.name || node.labels?.[0] || String(node.id),
+        description: node.properties?.description,
+      })),
+      links: data.relationships.map((edge) => ({
+        source: String(edge.graph_source ?? edge.source),
+        target: String(edge.graph_target ?? edge.target), name: edge.type,
+      })),
+    }
+    graphMessage.value = ''
+  } catch {
+    if (!signal.aborted) graphMessage.value = '图谱服务暂不可用'
+  }
+}
+
+async function act(type) {
+  if (!isAuthenticated.value)
+    return router.push({ name: 'login', query: { redirect: route.fullPath } })
+  if (saving.value || !work.value) return
+  const id = work.value.id
+  saving.value = true
+  try {
+    if (type === 'favorite') {
+      const { action } = await request.post(`/works/${id}/favorite`)
+      if (work.value?.id === id) favorited.value = action === 'favorited'
+    } else if (type === 'review') {
+      if (!proposal.value.trim()) return
+      await request.post('/admin/knowledge-reviews', {
+        submitterId: currentUser.value.userId,
+        entityType: 'work',
+        entityId: id,
+        proposedContent: JSON.stringify({ description: proposal.value.trim() }),
+      })
+      if (work.value?.id === id) proposal.value = ''
+      ElMessage.success('作品知识修订已提交审核')
+    } else {
+      if (!comment.value.trim()) return
+      await request.post('/comments', { work_id: id, content: comment.value.trim() })
+      const rows = await request.get(`/works/${id}/comments`)
+      if (work.value?.id === id) {
+        comments.value = rows
+        comment.value = ''
+      }
+    }
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 
 <template>
   <main class="detail-page">
-    <div class="detail-backdrop" :style="{ backgroundImage: `url(${resolveHeritageImage(work.imageKey)})`, backgroundPosition: work.position }"></div>
+    <div v-if="work" class="detail-backdrop" :style="{ backgroundImage: `url(${image})`, backgroundPosition: work.position }"></div>
     <div class="detail-shell">
       <button class="back-button" type="button" @click="router.push('/gallery')">‹ 返回作品广场</button>
 
-      <section class="work-hero">
-        <div class="hero-image"><img :src="resolveHeritageImage(work.imageKey)" :style="{ objectPosition: work.position }" :alt="work.title" /></div>
+      <p v-if="!work" role="status">{{ status }}</p>
+      <section v-if="work" class="work-hero">
+        <div class="hero-image"><img :src="image" :style="{ objectPosition: work.position }" :alt="work.title" /></div>
         <div class="hero-copy">
           <span class="eyebrow">HERITAGE WORK · {{ work.tag }}</span>
           <h1>{{ work.title }}</h1>
           <p class="path">{{ work.path }}</p>
           <p class="description">{{ work.description }}</p>
+          <p v-if="work.keywords.length">关键词 {{ work.keywords.join(' · ') }}</p>
           <div class="author"><span>{{ work.author.slice(0, 1) }}</span><div><small>作品发布者</small><strong>{{ work.author }}</strong></div></div>
           <div class="hero-actions">
-            <button class="collect-button" :class="{ active: isFavorite('work', work.id) }" type="button" @click="collect(work, 'work')">{{ isFavorite('work', work.id) ? '★ 已收藏' : '☆ 收藏作品' }}</button>
-            <button type="button" @click="ElMessage.success('已生成作品分享链接')">分享作品 ↗</button>
+            <button class="collect-button" :class="{ active: favorited }" type="button" :disabled="saving" @click="act('favorite')">{{ favorited ? '★ 已收藏' : '☆ 收藏作品' }}</button>
           </div>
         </div>
       </section>
 
-      <section class="knowledge-section">
-        <header><div><span>RELATED KNOWLEDGE</span><h2>相关知识卡片</h2></div><p>从作品的器型、纹样和工艺继续探索</p></header>
-        <div class="knowledge-grid">
-          <article v-for="card in cards" :key="card.id">
-            <div class="knowledge-icon">{{ card.icon }}</div>
-            <div><span>{{ card.tag }}</span><h3>{{ card.title }}</h3><p>{{ card.summary }}</p></div>
-            <button :class="{ active: isFavorite('knowledge', card.id) }" type="button" :aria-label="isFavorite('knowledge', card.id) ? '取消收藏知识卡片' : '收藏知识卡片'" @click="collect(card, 'knowledge')">{{ isFavorite('knowledge', card.id) ? '★' : '☆' }}</button>
-          </article>
-        </div>
+      <section v-if="work" class="knowledge-section">
+        <h2>作品评论</h2>
+        <p v-for="item in comments" :key="item.comment_id">{{ item.content }}</p>
+        <form @submit.prevent="act('comment')">
+          <label>评论 <textarea v-model="comment" maxlength="500" required /></label>
+          <button type="submit" :disabled="saving">发表评论</button>
+        </form>
       </section>
-
-      <section class="graph-section">
-        <div class="graph-copy"><span>KNOWLEDGE GRAPH</span><h2>{{ graph.title }}</h2><p>{{ graph.summary }}</p><button :class="{ active: isFavorite('graph', graph.id) }" type="button" @click="collect(graph, 'graph')">{{ isFavorite('graph', graph.id) ? '★ 已收藏图谱' : '☆ 收藏知识图谱' }}</button></div>
-        <div class="graph-canvas">
-          <svg viewBox="0 0 660 280" aria-hidden="true"><path d="M330 140 145 65M330 140 130 213M330 140 515 65M330 140 530 213" /><circle cx="330" cy="140" r="57" /><circle cx="145" cy="65" r="42" /><circle cx="130" cy="213" r="42" /><circle cx="515" cy="65" r="42" /><circle cx="530" cy="213" r="42" /></svg>
-          <span v-for="(node, index) in graph.nodes" :key="node" :class="`node node-${index}`">{{ node }}</span>
-        </div>
+      <section v-if="work?.visibility === 'public'" class="knowledge-section">
+        <h2>知识关系图谱</h2>
+        <button type="button" @click="loadGraph">加载作品图谱</button>
+        <p v-if="graphMessage" role="status">{{ graphMessage }}</p>
+        <ForceKnowledgeGraph v-if="graph" :graph="graph" />
+      </section>
+      <section v-if="work && isExpert" class="knowledge-section">
+        <h2>作品知识修订</h2>
+        <form @submit.prevent="act('review')">
+          <label>拟修订内容 <textarea v-model="proposal" maxlength="1000" required /></label>
+          <button type="submit" :disabled="saving">提交审核</button>
+        </form>
       </section>
     </div>
   </main>

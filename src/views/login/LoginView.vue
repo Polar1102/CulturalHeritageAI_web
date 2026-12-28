@@ -3,7 +3,8 @@ import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import maskArtwork from '../../assets/images/home-hero-mask.png'
-import { ROLE_OPTIONS, useAuthSession } from '../../stores/authSession'
+import { useAuthSession } from '../../stores/authSession'
+import { isSafeInternalRedirect, validateAuthForm } from '../../utils/validation'
 
 const route = useRoute()
 const router = useRouter()
@@ -12,8 +13,6 @@ const mode = ref(route.query.mode === 'register' ? 'register' : 'login')
 const account = ref('')
 const password = ref('')
 const confirmPassword = ref('')
-const selectedRole = ref('visitor')
-const remember = ref(false)
 const showPassword = ref(false)
 const agreed = ref(false)
 const submitting = ref(false)
@@ -29,23 +28,30 @@ function switchMode(value) {
   router.replace({ path: '/login', query: { ...(value === 'register' ? { mode: 'register' } : {}), ...(redirect ? { redirect } : {}) } })
 }
 
-function submit() {
+async function submit() {
+  if (submitting.value) return
   const normalizedAccount = account.value.trim()
-  if (!normalizedAccount || password.value.length < 6) return ElMessage.warning('请输入账号，并确保密码不少于 6 位')
-  if (mode.value === 'register' && password.value !== confirmPassword.value) return ElMessage.warning('两次输入的密码不一致')
-  if (mode.value === 'register' && !agreed.value) return ElMessage.warning('请先阅读并同意用户协议与隐私政策')
+  const validationError = validateAuthForm({
+    mode: mode.value,
+    account: normalizedAccount,
+    password: password.value,
+    confirmPassword: confirmPassword.value,
+    agreed: agreed.value,
+  })
+  if (validationError) return ElMessage.warning(validationError)
 
   submitting.value = true
-  window.setTimeout(() => {
-    const result = mode.value === 'login'
-      ? signIn({ account: normalizedAccount, password: password.value })
-      : register({ account: normalizedAccount, password: password.value, role: selectedRole.value })
-    submitting.value = false
+  const registering = mode.value === 'register'
+  try {
+    const authenticate = registering ? register : signIn
+    const result = await authenticate({ account: normalizedAccount, password: password.value })
     if (!result.ok) return ElMessage.error(result.message)
-    ElMessage.success(mode.value === 'login' ? '登录成功' : '注册成功，身份已写入账户')
-    const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : '/home'
+    ElMessage.success(registering ? '注册成功' : '登录成功')
+    const redirect = isSafeInternalRedirect(route.query.redirect) ? route.query.redirect : '/home'
     router.push(redirect)
-  }, 500)
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -62,19 +68,15 @@ function submit() {
         <header><h1>{{ mode === 'login' ? '登录文遗智识' : '注册文遗智识' }}</h1><p>{{ mode === 'login' ? '探索文化遗产的智慧与美' : '创建账户，开启文化遗产探索' }}</p></header>
 
         <form @submit.prevent="submit">
-          <div class="input-field"><span>♙</span><input v-model="account" autocomplete="username" placeholder="手机号 / 邮箱 / 用户名" /></div>
+          <div class="input-field"><span>♙</span><input v-model="account" autocomplete="username" placeholder="用户名" /></div>
           <div class="input-field"><span>♧</span><input v-model="password" :type="showPassword ? 'text' : 'password'" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" placeholder="密码（不少于 6 位）" /><button type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">{{ showPassword ? '◉' : '◌' }}</button></div>
           <div v-if="mode === 'register'" class="input-field"><span>✓</span><input v-model="confirmPassword" :type="showPassword ? 'text' : 'password'" autocomplete="new-password" placeholder="确认密码" /></div>
 
           <section v-if="mode === 'register'" class="role-section">
-            <div><h2>选择身份</h2><span>注册后不可更改</span></div>
-            <div class="role-options" role="radiogroup" aria-label="注册身份">
-              <button v-for="role in ROLE_OPTIONS" :key="role.id" type="button" role="radio" :aria-checked="selectedRole === role.id" :class="{ active: selectedRole === role.id }" @click="selectedRole = role.id"><b>{{ role.icon }}</b><strong>{{ role.label }}</strong><small>{{ role.description }}</small><i>✓</i></button>
-            </div>
+            <div><h2>注册身份</h2><span>访客</span></div>
           </section>
 
-          <div v-if="mode === 'login'" class="login-options"><label><input v-model="remember" type="checkbox" />记住我</label><button type="button" @click="ElMessage.info('密码找回功能将在后端接入后开放')">忘记密码？</button></div>
-          <label v-else class="agreement"><input v-model="agreed" type="checkbox" />我已阅读并同意《用户协议》与《隐私政策》</label>
+          <label v-if="mode === 'register'" class="agreement"><input v-model="agreed" type="checkbox" />我已阅读并同意《用户协议》与《隐私政策》</label>
 
           <button class="submit-button" type="submit" :disabled="submitting">{{ submitting ? '请稍候…' : mode === 'login' ? '登录' : '立即注册' }}</button>
         </form>

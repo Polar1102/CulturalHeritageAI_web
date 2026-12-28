@@ -1,0 +1,11 @@
+{
+  "category": "刺绣",
+  "results": [
+    {
+      "path": "未知/未知/花卉/瓶花",
+      "confidence": 0.72
+    }
+  ],
+  "model": "gpt-6.3-astra",
+  "score_type": "uncalibrated_estimate"
+}

@@ -1,0 +1,11 @@
+{
+  "category": "脸谱",
+  "results": [
+    {
+      "path": "整脸/红色/关羽",
+      "confidence": 0.92
+    }
+  ],
+  "model": "gpt-6.3-astra",
+  "score_type": "uncalibrated_estimate"
+}

@@ -1,10 +1,11 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getRecognitionResult } from '../../data/heritageContent'
 import { useRecognitionSession } from '../../stores/recognitionSession'
 import { useUserLibrary } from '../../stores/userLibrary'
+import ForceKnowledgeGraph from '../../components/knowledge/ForceKnowledgeGraph.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,10 +15,15 @@ const category = computed(
   () => currentTask.value?.resultCategory || String(route.query.category || 'porcelain'),
 )
 const graph = computed(() => getRecognitionResult(category.value).graph)
+const selectedNode = ref(null)
 
 function collectGraph() {
   const added = toggleFavorite(graph.value, 'graph')
   ElMessage.success(added ? '知识图谱已同步至“我的收藏”' : '已取消收藏知识图谱')
+}
+
+function selectNode(node) {
+  selectedNode.value = node
 }
 </script>
 
@@ -44,23 +50,15 @@ function collectGraph() {
       </button>
     </header>
     <section class="graph-stage">
-      <svg viewBox="0 0 1200 650" aria-hidden="true">
-        <path d="M600 325 280 130M600 325 240 500M600 325 920 130M600 325 960 500" />
-        <circle cx="600" cy="325" r="92" />
-        <circle cx="280" cy="130" r="72" />
-        <circle cx="240" cy="500" r="72" />
-        <circle cx="920" cy="130" r="72" />
-        <circle cx="960" cy="500" r="72" /></svg
-      ><button
-        v-for="(node, index) in graph.nodes"
-        :key="node"
-        :class="`node node-${index}`"
-        type="button"
-      >
-        <span>{{ index === 0 ? '✿' : ['♙', '◇', '▥', '⌘'][index - 1] }}</span
-        ><strong>{{ node }}</strong></button
-      ><i class="pulse pulse-a"></i><i class="pulse pulse-b"></i>
+      <ForceKnowledgeGraph :graph="graph" @select="selectNode" />
     </section>
+    <aside class="graph-detail" aria-live="polite">
+      <template v-if="selectedNode">
+        <span>当前节点</span><strong>{{ selectedNode.name }}</strong>
+        <p>{{ selectedNode.description || '该节点与中心主题存在知识关联，可拖拽节点继续探索。' }}</p>
+      </template>
+      <p v-else>拖拽、缩放图谱，或选择下方节点查看关联信息。</p>
+    </aside>
   </main>
 </template>
 
@@ -127,109 +125,10 @@ function collectGraph() {
   border-radius: 12px;
   overflow: hidden;
 }
-.graph-stage svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  fill: rgba(35, 62, 51, 0.84);
-  stroke: rgba(207, 164, 98, 0.52);
-  stroke-width: 1.4;
-}
-.graph-stage svg circle:first-of-type {
-  fill: rgba(104, 50, 32, 0.9);
-  stroke: #bd704d;
-}
-.node {
-  position: absolute;
-  width: 130px;
-  height: 130px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 8px;
-  color: #d5c19f;
-  background: #15201b;
-  border: 1px solid rgba(101, 143, 115, 0.45);
-  border-radius: 50%;
-  cursor: pointer;
-  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.35);
-  transform: translate(-50%, -50%);
-  transition: 0.25s;
-}
-.node span {
-  color: #9fc5b4;
-  font-size: 29px;
-}
-.node strong {
-  font-size: 13px;
-  font-weight: 500;
-}
-.node:hover {
-  background: #203329;
-  transform: translate(-50%, -50%) scale(1.06);
-}
-.node-0 {
-  left: 50%;
-  top: 50%;
-  width: 170px;
-  height: 170px;
-  color: #edc18a;
-  background: #4d2b20;
-  border-color: #b66a49;
-}
-.node-0 span {
-  color: #e7ab82;
-}
-.node-1 {
-  left: 23.3%;
-  top: 20%;
-}
-.node-2 {
-  left: 20%;
-  top: 77%;
-}
-.node-3 {
-  left: 76.7%;
-  top: 20%;
-}
-.node-4 {
-  left: 80%;
-  top: 77%;
-}
-.pulse {
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  background: #e0b36e;
-  border-radius: 50%;
-  box-shadow: 0 0 15px #e0b36e;
-  animation: travel 3.8s linear infinite;
-}
-.pulse-a {
-  left: 50%;
-  top: 50%;
-}
-.pulse-b {
-  left: 50%;
-  top: 50%;
-  animation-delay: 1.9s;
-}
-@keyframes travel {
-  0% {
-    left: 50%;
-    top: 50%;
-  }
-  50% {
-    left: 23.3%;
-    top: 20%;
-  }
-  100% {
-    left: 50%;
-    top: 50%;
-  }
-}
+.graph-detail { max-width: 1250px; min-height: 58px; margin: 12px auto 0; padding: 11px 16px; display: flex; align-items: center; gap: 12px; color: rgba(225,217,206,.52); background: rgba(16,17,17,.78); border: 1px solid rgba(255,255,255,.07); border-radius: 8px; font-size: 12px; }
+.graph-detail span { color: #9b8058; font-size: 9px; letter-spacing: 1.5px; }
+.graph-detail strong { color: #dfbd86; font-size: 14px; }
+.graph-detail p { margin: 0; }
 @media (max-width: 760px) {
   .graph-page {
     margin-top: -68px;
@@ -248,16 +147,6 @@ function collectGraph() {
   .graph-stage {
     height: 560px;
   }
-  .node {
-    width: 88px;
-    height: 88px;
-  }
-  .node-0 {
-    width: 120px;
-    height: 120px;
-  }
-  .node strong {
-    font-size: 10px;
-  }
+  .graph-detail { align-items: flex-start; flex-direction: column; }
 }
 </style>

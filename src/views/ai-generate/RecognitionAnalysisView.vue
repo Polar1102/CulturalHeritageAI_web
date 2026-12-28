@@ -1,15 +1,29 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import porcelainVase from '../../assets/images/porcelain-vase.png'
 import porcelainBackdrop from '../../assets/images/recognition-porcelain-bg.png'
-import { useRecognitionSession } from '../../stores/recognitionSession'
+import { RECOGNITION_STATUS, useRecognitionSession } from '../../stores/recognitionSession'
+import { request } from '../../api/request'
+import { recognitionResults, toApiCategory, uploadImage } from '../../api/heritage'
 
+const PROGRESS_DURATION = 4100
 const router = useRouter()
-const { currentTask, updateRecognitionTask } = useRecognitionSession()
+const {
+  currentTask,
+  taskStatus,
+  startRecognitionTask,
+  completeRecognitionTask,
+  failRecognitionTask,
+  cancelRecognitionTask,
+  retryRecognitionTask,
+  updateRecognitionTask,
+} = useRecognitionSession()
 const progress = ref(4)
 let progressTimer
-let finishTimer
+let navigationTimer
+let controller
 
 const analysisConfig = {
   auto: [
@@ -54,38 +68,109 @@ const title = computed(
       mask: '脸谱识读分析中',
     })[category.value],
 )
+const isDegraded = computed(() => taskStatus.value === RECOGNITION_STATUS.DEGRADED)
+const hasError = computed(() => taskStatus.value === RECOGNITION_STATUS.ERROR || isDegraded.value)
+
+function clearTimers() {
+  window.clearInterval(progressTimer)
+  window.clearTimeout(navigationTimer)
+  controller?.abort()
+}
+
+async function finishAnalysis(task, signal) {
+  try {
+    let imagePath = task.imagePath
+    if (!imagePath) {
+      const image = await (await fetch(task.imageData, { signal })).blob()
+      imagePath = await uploadImage(new File([image], task.fileName, { type: image.type }), signal)
+      if (signal.aborted) return
+      updateRecognitionTask({ imagePath })
+    }
+    const { taskId, results, status, category: detectedCategory } = await request.post('/recognition/upload', null, {
+      params: { imageUrl: imagePath, requestId: task.id, category: category.value === 'auto' ? undefined : toApiCategory(category.value) },
+      signal,
+    })
+    if (signal.aborted) return
+    window.clearInterval(progressTimer)
+    if (status === 'degraded') {
+      updateRecognitionTask({
+        status: RECOGNITION_STATUS.DEGRADED,
+        backendTaskId: taskId,
+        errorMessage: '模型服务暂不可用。本次请求已记录，可以稍后重新识读。',
+      })
+      return
+    }
+    progress.value = 100
+    const path = results?.[0]?.path || ''
+    const inferred = /^(瓷器|porcelain)/i.test(path) ? 'porcelain'
+      : /^(刺绣|embroidery)/i.test(path) ? 'embroidery'
+      : /^(脸谱|facepaint|mask)/i.test(path) ? 'mask' : 'auto'
+    const resultCategory = ({ 瓷器: 'porcelain', 刺绣: 'embroidery', 脸谱: 'mask', 未知: 'auto' })[detectedCategory]
+      || (category.value === 'auto' ? inferred : category.value)
+    updateRecognitionTask({ backendTaskId: taskId, results: recognitionResults(results) })
+    completeRecognitionTask(resultCategory)
+    navigationTimer = window.setTimeout(
+      () => router.replace({ name: 'recognition-result', query: { category: resultCategory } }),
+      420,
+    )
+  } catch (error) {
+    if (!signal.aborted) {
+      window.clearInterval(progressTimer)
+      failRecognitionTask(error.message)
+    }
+  }
+}
+
+function beginAnalysis() {
+  clearTimers()
+  const task = startRecognitionTask()
+  if (!task) return router.replace('/ai-generate')
+  const startedAt = Date.parse(task.analysisStartedAt)
+  const elapsed = Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : 0
+  progress.value = Math.min(96, Math.max(4, Math.round((elapsed / PROGRESS_DURATION) * 100)))
+
+  progressTimer = window.setInterval(() => {
+    const currentElapsed = Date.now() - Date.parse(currentTask.value.analysisStartedAt)
+    progress.value = Math.min(96, Math.max(4, Math.round((currentElapsed / PROGRESS_DURATION) * 100)))
+  }, 100)
+  controller = new AbortController()
+  void finishAnalysis(task, controller.signal)
+}
+
+function cancelAnalysis() {
+  clearTimers()
+  cancelRecognitionTask()
+  ElMessage.info('本次识读已取消')
+  router.replace('/ai-generate')
+}
+
+function retryAnalysis() {
+  retryRecognitionTask()
+  progress.value = 4
+  beginAnalysis()
+}
 
 onMounted(() => {
   if (!currentTask.value?.imageData) {
     router.replace('/ai-generate')
     return
   }
-  progressTimer = window.setInterval(() => {
-    progress.value = Math.min(96, progress.value + 2)
-  }, 85)
-  finishTimer = window.setTimeout(() => {
-    window.clearInterval(progressTimer)
-    progress.value = 100
-    const resultCategory = category.value === 'auto' ? 'porcelain' : category.value
-    updateRecognitionTask({ resultCategory, analyzedAt: new Date().toISOString() })
-    window.setTimeout(
-      () => router.replace({ name: 'recognition-result', query: { category: resultCategory } }),
-      420,
-    )
-  }, 4100)
+  if (taskStatus.value === RECOGNITION_STATUS.SUCCESS)
+    return router.replace({
+      name: 'recognition-result',
+      query: { category: currentTask.value.resultCategory },
+    })
+  if (!hasError.value) beginAnalysis()
 })
 
-onBeforeUnmount(() => {
-  window.clearInterval(progressTimer)
-  window.clearTimeout(finishTimer)
-})
+onBeforeUnmount(clearTimers)
 </script>
 
 <template>
   <main class="analysis-page" :style="{ '--backdrop': `url(${porcelainBackdrop})` }">
     <div class="analysis-shell">
-      <button class="back-upload" type="button" @click="router.push('/ai-generate')">
-        ‹ 返回上传页
+      <button class="back-upload" type="button" @click="cancelAnalysis">
+        ‹ 取消并返回上传页
       </button>
       <section class="analysis-layout">
         <div class="scan-stage">
@@ -116,14 +201,26 @@ onBeforeUnmount(() => {
         </div>
 
         <aside class="progress-card" :class="`progress-card--${steps.length}`">
-          <header>
-            <h1>{{ title }} <span></span></h1>
-            <p>识读进度会在模型与后端接口接入后替换为实时状态</p>
+          <header aria-live="polite">
+            <h1>{{ isDegraded ? '模型服务暂不可用' : hasError ? '识读任务出现错误' : title }} <span v-if="!hasError"></span></h1>
+            <p>{{ hasError ? currentTask?.errorMessage : '正在上传图片并等待识读服务返回' }}</p>
           </header>
-          <div class="progress-bar">
+          <div
+            class="progress-bar"
+            role="progressbar"
+            aria-label="识读进度"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="progress"
+          >
             <i><b :style="{ width: `${progress}%` }"></b></i><strong>{{ progress }}%</strong>
           </div>
-          <ol :style="{ '--step-count': steps.length }">
+          <div v-if="hasError" class="analysis-error">
+            <p>可以重新执行当前任务，或取消后选择其他图片。</p>
+            <button type="button" @click="retryAnalysis">重新识读</button>
+            <button type="button" @click="cancelAnalysis">取消任务</button>
+          </div>
+          <ol v-else :style="{ '--step-count': steps.length }">
             <li
               v-for="(step, index) in steps"
               :key="step.title"
@@ -139,7 +236,7 @@ onBeforeUnmount(() => {
               </div>
             </li>
           </ol>
-          <footer>
+          <footer v-if="!hasError" aria-live="polite">
             <span class="spinner"></span>
             <div>
               <strong>{{
@@ -147,7 +244,7 @@ onBeforeUnmount(() => {
                   ? '分析完成，正在生成结果'
                   : `正在进行：${steps[currentStep]?.title}`
               }}</strong
-              ><small>当前为前端流程预览，后续将接入真实模型进度</small>
+              ><small>正在等待后端返回识读结果，进度条用于提示等待状态</small>
             </div>
           </footer>
         </aside>
@@ -389,6 +486,18 @@ onBeforeUnmount(() => {
   font-size: 19px;
   font-weight: 400;
 }
+.analysis-error {
+  min-height: 260px;
+  padding: 48px 28px;
+  display: grid;
+  align-content: center;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  text-align: center;
+}
+.analysis-error p { grid-column: 1 / -1; color: rgba(225,217,206,.58); }
+.analysis-error button { height: 44px; color: #d9b77d; background: transparent; border: 1px solid rgba(211,169,103,.42); border-radius: 7px; cursor: pointer; }
+.analysis-error button:first-of-type { color: #17120c; background: #d8b77f; }
 .progress-card ol {
   margin: 24px 0;
   padding: 0;

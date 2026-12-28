@@ -35,5 +35,14 @@ coverage
 # Vitest
 __screenshots__/
 
+# Playwright
+playwright-report/
+test-results/
+/integration-delivery/**/target/
+/integration/
+/integration-delivery/model-service/.env
+/integration-delivery/model-service/.venv/
+/integration-delivery/model-service/__pycache__/
+
 # Vite
 *.timestamp-*-*.mjs

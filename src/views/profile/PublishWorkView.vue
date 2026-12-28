@@ -1,8 +1,30 @@
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import porcelainBackdrop from '../../assets/images/recognition-porcelain-bg.png'
+import { validateImageFile } from '../../utils/imageValidation'
+import { validateWorkForm } from '../../utils/validation'
+import { request } from '../../api/request'
+import { toApiCategory, uploadImage } from '../../api/heritage'
+
+const DRAFT_KEY = 'heritage-publish-work-draft-v1'
+const EMPTY_FORM = {
+  title: '',
+  category: 'porcelain',
+  description: '',
+  visibility: 'public',
+  tags: '',
+}
+
+function loadDraft() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(DRAFT_KEY))
+    return saved && typeof saved === 'object' ? { ...EMPTY_FORM, ...saved } : { ...EMPTY_FORM }
+  } catch {
+    return { ...EMPTY_FORM }
+  }
+}
 
 const router = useRouter()
 const fileInput = ref(null)
@@ -10,17 +32,31 @@ const previewUrl = ref('')
 const selectedFile = ref(null)
 const isDragging = ref(false)
 const submitting = ref(false)
-const form = reactive({ title: '', category: 'porcelain', description: '', visibility: 'public', tags: '' })
+const validatingImage = ref(false)
+const form = reactive(loadDraft())
 const categoryLabel = computed(() => ({ porcelain: '瓷器', embroidery: '刺绣', mask: '脸谱' })[form.category])
+let draftTimer
+let allowLeave = false
 
-function selectFile(file) {
+async function selectFile(file) {
   if (!file) return
-  if (!file.type.startsWith('image/')) return ElMessage.warning('请选择图片文件')
-  if (file.size > 10 * 1024 * 1024) return ElMessage.warning('图片大小不能超过 10MB')
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
-  selectedFile.value = file
-  previewUrl.value = URL.createObjectURL(file)
-  if (!form.title) form.title = file.name.replace(/\.[^.]+$/, '')
+  validatingImage.value = true
+  try {
+    await validateImageFile(file, { maxBytes: 10 * 1024 * 1024 })
+    if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+    selectedFile.value = file
+    previewUrl.value = URL.createObjectURL(file)
+    if (!form.title) form.title = file.name.replace(/\.[^.]+$/, '').slice(0, 36)
+  } catch (error) {
+    ElMessage.warning(error instanceof Error ? error.message : '图片校验失败')
+  } finally {
+    validatingImage.value = false
+  }
+}
+
+function handleFileChange(event) {
+  selectFile(event.target.files?.[0])
+  event.target.value = ''
 }
 
 function handleDrop(event) {
@@ -28,18 +64,78 @@ function handleDrop(event) {
   selectFile(event.dataTransfer.files?.[0])
 }
 
-function submitWork() {
+async function submitWork() {
+  if (submitting.value || validatingImage.value) return
   if (!selectedFile.value) return ElMessage.warning('请先上传作品图片')
-  if (!form.title.trim()) return ElMessage.warning('请填写作品标题')
+  const validationError = validateWorkForm(form)
+  if (validationError) return ElMessage.warning(validationError)
   submitting.value = true
-  window.setTimeout(() => {
-    submitting.value = false
+  try {
+    const imagePath = await uploadImage(selectedFile.value)
+    await request.post('/works', {
+      title: form.title.trim(),
+      category: toApiCategory(form.category),
+      description: form.description.trim(),
+      keywords: [...new Set(form.tags.trim().split(/\s+/).filter(Boolean))],
+      image_path: imagePath,
+      is_public: form.visibility === 'public',
+    })
+    window.clearTimeout(draftTimer)
+    allowLeave = true
+    window.localStorage.removeItem(DRAFT_KEY)
     ElMessage.success(`“${form.title.trim()}”已发布`)
     router.push({ name: 'profile', query: { section: 'works' } })
-  }, 550)
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    submitting.value = false
+  }
 }
 
+function exitWithDraft() {
+  allowLeave = true
+  ElMessage.success('作品草稿已保存在当前浏览器')
+  router.push({ name: 'profile', query: { section: 'works' } })
+}
+
+function hasDraftChanges() {
+  return Boolean(
+    selectedFile.value ||
+      form.title.trim() ||
+      form.description.trim() ||
+      form.tags.trim() ||
+      form.category !== EMPTY_FORM.category ||
+      form.visibility !== EMPTY_FORM.visibility,
+  )
+}
+
+watch(
+  form,
+  (value) => {
+    window.clearTimeout(draftTimer)
+    draftTimer = window.setTimeout(() => {
+      window.localStorage.setItem(DRAFT_KEY, JSON.stringify(value))
+    }, 250)
+  },
+  { deep: true },
+)
+
+onBeforeRouteLeave(async () => {
+  if (allowLeave || !hasDraftChanges()) return true
+  try {
+    await ElMessageBox.confirm('表单内容已自动保存为草稿，确定离开发布页吗？', '离开发布页', {
+      confirmButtonText: '保存并离开',
+      cancelButtonText: '继续编辑',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+})
+
 onBeforeUnmount(() => {
+  window.clearTimeout(draftTimer)
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
 })
 </script>
@@ -55,10 +151,10 @@ onBeforeUnmount(() => {
 
       <form class="publish-form" @submit.prevent="submitWork">
         <section class="upload-column">
-          <div class="upload-zone" :class="{ dragging: isDragging, filled: previewUrl }" @dragover.prevent="isDragging = true" @dragleave.prevent="isDragging = false" @drop.prevent="handleDrop" @click="fileInput?.click()">
-            <input ref="fileInput" hidden type="file" accept="image/*" @change="selectFile($event.target.files?.[0])" />
+          <div class="upload-zone" :class="{ dragging: isDragging, filled: previewUrl }" role="button" tabindex="0" aria-label="选择或拖入作品图片" @dragover.prevent="isDragging = true" @dragleave.prevent="isDragging = false" @drop.prevent="handleDrop" @click="fileInput?.click()" @keydown.enter.prevent="fileInput?.click()" @keydown.space.prevent="fileInput?.click()">
+            <input ref="fileInput" hidden type="file" accept="image/jpeg,image/png,image/webp" @change="handleFileChange" />
             <img v-if="previewUrl" :src="previewUrl" alt="作品预览" />
-            <div v-else><strong>⇩</strong><h2>拖入一张作品图片</h2><p>支持 JPG、PNG、WebP，文件不超过 10MB</p><button type="button">选择图片</button></div>
+            <div v-else><strong>⇩</strong><h2>{{ validatingImage ? '正在校验图片' : '拖入一张作品图片' }}</h2><p>支持 JPG、PNG、WebP，文件不超过 10MB，分辨率不低于 320×320</p><button type="button" :disabled="validatingImage">选择图片</button></div>
             <span v-if="previewUrl" class="replace-tip">点击更换图片</span>
           </div>
           <div class="upload-note"><span>图片建议</span><p>主体清晰完整、光线自然，推荐横向比例 4:3 或 16:9。</p></div>
@@ -70,7 +166,7 @@ onBeforeUnmount(() => {
           <label><span>作品说明</span><textarea v-model="form.description" rows="5" maxlength="240" :placeholder="`介绍这件${categoryLabel}作品的题材、纹样与创作背景`"></textarea><small>{{ form.description.length }}/240</small></label>
           <label><span>关键词</span><input v-model="form.tags" maxlength="40" placeholder="使用空格分隔，如：青花 缠枝莲 清代" /></label>
           <fieldset><legend>公开范围</legend><label><input v-model="form.visibility" type="radio" value="public" /><span><b>公开</b><small>作品会展示在作品广场</small></span></label><label><input v-model="form.visibility" type="radio" value="private" /><span><b>私密</b><small>仅自己可见，可稍后改为公开</small></span></label></fieldset>
-          <footer><button type="button" @click="router.push({ name: 'profile', query: { section: 'works' } })">保存并退出</button><button type="submit" :disabled="submitting">{{ submitting ? '发布中…' : '确认发布' }} <span>→</span></button></footer>
+          <footer><button type="button" @click="exitWithDraft">保存并退出</button><button type="submit" :disabled="submitting || validatingImage">{{ submitting ? '发布中…' : '确认发布' }} <span>→</span></button></footer>
         </section>
       </form>
     </section>
